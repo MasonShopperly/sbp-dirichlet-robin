@@ -18,7 +18,10 @@ enum class OperatorFamily {
 
 // Configuration for a 1D SBP operator on a uniform grid.
 struct Sbp1DConfig {
-    int            degree  = 1;                     // polynomial degree of accuracy in the interior
+    // Polynomial degree of accuracy in the interior:
+    //   - degree = 1: 2nd-order interior (our p=1 operator)
+    //   - degree = 2: 4th-order interior, p=2 diagonal-norm SBP
+    int            degree  = 1;
     DerivativeKind kind    = DerivativeKind::First; // first or second derivative
     OperatorFamily family  = OperatorFamily::DiagonalFDClassical;
 };
@@ -39,39 +42,40 @@ struct SbpOperator1D {
     std::vector<double> H;         // diagonal norm entries (size N)
 
     // Apply the SBP operator to u, writing result into Du.
-    // - For DerivativeKind::First with degree = 1 and OperatorFamily::DiagonalFDClassical:
-    //   - Non-periodic, diagonal norm with H_0 = h/2, H_i = h for 0 < i < N-1, H_{N-1} = h/2.
-    //   - Standard forward/centered/backward difference pattern.
     //
-    // - For DerivativeKind::Second with degree = 1 and OperatorFamily::DiagonalFDClassical:
-    //   - Periodic, diagonal norm H_i = h for all i.
-    //   - Standard 3-point periodic second derivative:
-    //       (u_{i+1} - 2 u_i + u_{i-1}) / h^2
+    // Currently supported configurations:
     //
-    // In both cases, only a restricted configuration is currently supported and
-    // other choices will throw at runtime.
+    //  - kind = First, family = DiagonalFDClassical:
+    //      * degree = 1: p=1 diagonal-norm SBP D1 on [0,1] with boundary closures.
+    //        H_0 = h/2, H_i = h for 0 < i < N-1, H_{N-1} = h/2
+    //        (forward / centred / backward differences).
+    //
+    //      * degree = 2: p=2 diagonal-norm SBP D1 on [0,1], with 4th-order
+    //        interior stencil and classical diagonal norm (H_0 = 17/48 h, etc.).
+    //
+    //  - kind = Second, degree = 1, family = DiagonalFDClassical:
+    //      * Periodic 3-point Laplacian on [0,1) with H_i = h.
+    //
+    // Other combinations currently throw at runtime.
     void apply(const std::vector<double>& u,
                std::vector<double>&       Du) const;
 };
 
 // Construct a 1D SBP operator for the given configuration and grid.
 //
-// For now, only the following cases are supported:
+// Supported cases:
 //
-//  - cfg.kind == First, cfg.degree == 1, cfg.family == DiagonalFDClassical:
-//      * 1D diagonal-norm SBP D1 on [0,1] with boundary closures.
-//      * H_0 = h/2, H_i = h (0 < i < N-1), H_{N-1} = h/2.
+//  - kind = First, family = DiagonalFDClassical:
+//      * degree = 1: p=1 diagonal-norm SBP D1 on [0,1].
+//      * degree = 2: p=2 diagonal-norm SBP D1 on [0,1] with 4th-order interior.
 //
-//  - cfg.kind == Second, cfg.degree == 1, cfg.family == DiagonalFDClassical:
-//      * 1D periodic second-derivative operator on [0,1) with H_i = h.
-//      * D2 uses a 3-point periodic stencil.
+//  - kind = Second, degree = 1, family = DiagonalFDClassical:
+//      * Periodic 3-point Laplacian on [0,1) with H_i = h.
 //
 // These choices are sufficient for:
 //  - verifying SBP-like behavior of D1 and D2,
-//  - using D2 in periodic diffusion test problems.
-//
-// More general SBP D2 operators with boundaries and explicit compatibility
-// conditions can be added later in a consistent way.
+//  - using D2 in periodic diffusion test problems,
+//  - beginning to explore higher-order SBP operators (p=2) in a controlled way.
 SbpOperator1D makeSbp1D(const Sbp1DConfig& cfg,
                         int                N,
                         double             h);
