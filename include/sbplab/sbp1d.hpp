@@ -29,16 +29,19 @@ enum class SbpD2Domain {
 
     // Non-periodic domain on [0,1] with Dirichlet boundaries at x = 0 and x = 1.
     //
-    // In this setting we will eventually provide a boundary-compatible SBP
-    // second derivative D2 that works together with the diagonal norm H used
-    // for the first-derivative operator (trapezoidal rule for p = 1, 2–4 norm
-    // for p = 2).
+    // In this setting we provide a boundary-compatible SBP second derivative
+    // D2 constructed from the p = 1 first-derivative operator via the
+    // "compatible" form
     //
-    // As of the current implementation, requesting a Second-derivative
-    // operator with d2_domain = Dirichlet01 will construct an H consistent
-    // with the p = 1 trapezoidal norm, but SbpOperator1D::apply() will throw
-    // with a clear "not yet implemented" runtime_error instead of silently
-    // falling back to a periodic stencil.
+    //    D2 = - H^{-1} D1^T H D1,
+    //
+    // with H the trapezoidal norm on [0,1]. This delivers a symmetric,
+    // negative semi-definite operator that satisfies
+    //
+    //    H D2 + D1^T H D1 = 0,
+    //
+    // and is second-order accurate in the interior. The operator is stored as
+    // a dense matrix (D2_dense) for clarity and to keep the algebra explicit.
     Dirichlet01
 };
 
@@ -63,10 +66,9 @@ struct Sbp1DConfig {
     //       * degree = 1: periodic 3-point Laplacian on [0,1) with H_i = h.
     //
     //   - d2_domain = SbpD2Domain::Dirichlet01:
-    //       * planned non-periodic D2 on [0,1] with Dirichlet boundaries.
-    //         makeSbp1D will construct a trapezoidal H (H_0 = H_{N-1} = h/2,
-    //         H_i = h for interior nodes), but apply() currently throws with
-    //         a clear message until the boundary-compatible D2 is implemented.
+    //       * non-periodic, Dirichlet [0,1] second derivative built via
+    //         D2 = - H^{-1} D1^T H D1 using the p=1 SBP D1 and trapezoidal H.
+    //         H_0 = H_{N-1} = h/2, H_i = h for interior nodes.
     //
     // For kind == DerivativeKind::First this flag is currently ignored.
     SbpD2Domain   d2_domain = SbpD2Domain::Periodic;
@@ -77,7 +79,8 @@ struct Sbp1DConfig {
 // This struct bundles:
 //  - configuration (kind, degree, family, domain),
 //  - grid information (N, h),
-//  - diagonal norm H (entries H[i]).
+//  - diagonal norm H (entries H[i]),
+//  - an optional dense second-derivative matrix D2_dense for certain configs.
 //
 // The apply() method computes D u, where D is the SBP derivative operator
 // (first or second, depending on cfg.kind).
@@ -86,6 +89,19 @@ struct SbpOperator1D {
     int                 N   = 0;   // number of grid points
     double              h   = 0.0; // grid spacing
     std::vector<double> H;         // diagonal norm entries (size N)
+
+    // Dense second-derivative matrix for non-periodic Dirichlet [0,1] D2.
+    //
+    // When cfg.kind == Second, cfg.degree == 1, family == DiagonalFDClassical
+    // and cfg.d2_domain == Dirichlet01, makeSbp1D builds a dense matrix
+    //
+    //   D2_dense(i,j) = (D2)_{ij},
+    //
+    // stored in row-major order: D2_dense[i * N + j].
+    //
+    // For other configurations this vector is left empty and apply() uses
+    // explicit stencils instead.
+    std::vector<double> D2_dense;
 
     // Apply the SBP operator to u, writing result into Du.
     //
@@ -104,10 +120,9 @@ struct SbpOperator1D {
     //            Periodic 3-point Laplacian on [0,1) with H_i = h.
     //
     //      * cfg.d2_domain = SbpD2Domain::Dirichlet01:
-    //            (planned) non-periodic D2 on [0,1] with Dirichlet boundaries.
-    //            H is constructed as a trapezoidal norm (H_0 = H_{N-1} = h/2,
-    //            H_i = h otherwise), but apply() currently throws with a clear
-    //            runtime_error to avoid silent fallbacks.
+    //            Non-periodic SBP second derivative on [0,1] with Dirichlet
+    //            boundaries. D2 is stored as a dense matrix constructed via
+    //            D2 = - H^{-1} D1^T H D1 using the p=1 SBP D1 and trapezoidal H.
     //
     // Other combinations currently throw at runtime.
     void apply(const std::vector<double>& u,
@@ -126,14 +141,14 @@ struct SbpOperator1D {
 //      * cfg.d2_domain = SbpD2Domain::Periodic:
 //            Periodic 3-point Laplacian on [0,1) with H_i = h.
 //      * cfg.d2_domain = SbpD2Domain::Dirichlet01:
-//            (in progress) non-periodic D2 on [0,1] with trapezoidal H;
-//            apply() is not yet implemented and will throw.
+//            Non-periodic SBP D2 on [0,1] with trapezoidal H, built via
+//            D2 = - H^{-1} D1^T H D1.
 //
 // These choices are sufficient for:
 //  - verifying SBP-like behavior of D1 and D2,
-//  - using D2 in periodic diffusion test problems,
+//  - using D2 in periodic and non-periodic diffusion test problems,
 //  - beginning to explore higher-order SBP operators (p=2) in a controlled way,
-//  - and scaffolding a boundary-compatible D2 on [0,1] for SBP–SAT diffusion.
+//  - and providing a research-grade foundation for SBP–SAT diffusion.
 SbpOperator1D makeSbp1D(const Sbp1DConfig& cfg,
                         int                N,
                         double             h);

@@ -141,11 +141,13 @@ void SbpOperator1D::apply(const std::vector<double>& u,
     //
     // with periodic wrap i = 0 <-> N-1. The corresponding H is chosen as H_i = h.
     //
-    // For cfg.d2_domain = SbpD2Domain::Dirichlet01 we currently *do not* provide
-    // an implementation yet; instead we throw a clear runtime_error. The norm H
-    // for that case is constructed by makeSbp1D as the trapezoidal rule
-    // (H_0 = H_{N-1} = h/2, interior H_i = h) in preparation for a genuine SBP
-    // D2 with boundaries.
+    // For cfg.d2_domain = SbpD2Domain::Dirichlet01 we implement a non-periodic
+    // SBP second derivative on [0,1] with Dirichlet boundaries, constructed via
+    //
+    //   D2 = - H^{-1} D1^T H D1,
+    //
+    // where D1 is the p=1 SBP first derivative on [0,1] with trapezoidal H.
+    // The resulting D2 is stored as a dense matrix in D2_dense.
     // ------------------------------------------------------------------------
     if (cfg.kind == DerivativeKind::Second) {
         if (cfg.family != OperatorFamily::DiagonalFDClassical || cfg.degree != 1) {
@@ -171,10 +173,25 @@ void SbpOperator1D::apply(const std::vector<double>& u,
         }
 
         if (cfg.d2_domain == SbpD2Domain::Dirichlet01) {
-            throw std::runtime_error(
-                "SbpOperator1D::apply (Second): non-periodic D2 on [0,1] "
-                "(SbpD2Domain::Dirichlet01) is not yet implemented"
-            );
+            if (D2_dense.empty()) {
+                throw std::runtime_error(
+                    "SbpOperator1D::apply (Second, Dirichlet01): "
+                    "D2_dense is empty; makeSbp1D must build D2 via "
+                    "D2 = - H^{-1} D1^T H D1"
+                );
+            }
+
+            // Dense matrix-vector multiply: Du = D2 * u
+            for (int i = 0; i < N; ++i) {
+                double sum = 0.0;
+                const int row_offset = i * N;
+                for (int j = 0; j < N; ++j) {
+                    sum += D2_dense[row_offset + j] * u[j];
+                }
+                Du[i] = sum;
+            }
+
+            return;
         }
 
         throw std::runtime_error("SbpOperator1D::apply (Second): unsupported SbpD2Domain");
@@ -201,6 +218,7 @@ SbpOperator1D makeSbp1D(const Sbp1DConfig& cfg,
 
     op.H.clear();
     op.H.reserve(N);
+    op.D2_dense.clear();
 
     // ------------------------------------------------------------------------
     // First derivative SBP norms (p = 1 or p = 2)
@@ -261,8 +279,12 @@ SbpOperator1D makeSbp1D(const Sbp1DConfig& cfg,
     //
     // For cfg.d2_domain = SbpD2Domain::Dirichlet01 we construct a trapezoidal
     // norm consistent with the p = 1 first-derivative SBP operator on [0,1]
-    // (H_0 = H_{N-1} = h/2, H_i = h for 0 < i < N-1), in preparation for a
-    // boundary-compatible SBP D2.
+    // (H_0 = H_{N-1} = h/2, H_i = h for 0 < i < N-1), and then build a
+    // compatible SBP second derivative
+    //
+    //    D2 = - H^{-1} D1^T H D1
+    //
+    // using the p = 1 SBP first derivative D1.
     // ------------------------------------------------------------------------
     if (cfg.kind == DerivativeKind::Second) {
         if (cfg.family != OperatorFamily::DiagonalFDClassical || cfg.degree != 1) {
@@ -287,6 +309,86 @@ SbpOperator1D makeSbp1D(const Sbp1DConfig& cfg,
                 op.H[0]     = 0.5 * h;
                 op.H[N - 1] = 0.5 * h;
             }
+
+            // ------------------------------------------------------------------
+            // Build p = 1 SBP first derivative D1 as a dense matrix.
+            //
+            // This matches the implementation in SbpOperator1D::apply for
+            // cfg.kind = First, degree = 1, family = DiagonalFDClassical:
+            //
+            //   - forward difference at i = 0,
+            //   - centred difference in the interior,
+            //   - backward difference at i = N-1.
+            // ------------------------------------------------------------------
+            const double inv_h = 1.0 / h;
+            const int    NN    = N * N;
+
+            std::vector<double> D1_dense(NN, 0.0);
+
+            if (N == 1) {
+                // Trivial case: D1 = 0, D2 = 0.
+                op.D2_dense.assign(1, 0.0);
+                return op;
+            }
+
+            // Row 0: forward difference
+            D1_dense[0 * N + 0] = -inv_h;
+            D1_dense[0 * N + 1] =  inv_h;
+
+            // Interior: centred difference
+            for (int i = 1; i <= N - 2; ++i) {
+                D1_dense[i * N + (i - 1)] = -0.5 * inv_h;
+                D1_dense[i * N + (i + 1)] =  0.5 * inv_h;
+            }
+
+            // Row N-1: backward difference
+            D1_dense[(N - 1) * N + (N - 2)] = -inv_h;
+            D1_dense[(N - 1) * N + (N - 1)] =  inv_h;
+
+            // ------------------------------------------------------------------
+            // Compute M = D1^T H D1.
+            //
+            // We form Q = H D1 (row scaling by H_i), then M = D1^T Q.
+            // ------------------------------------------------------------------
+            std::vector<double> Q(NN, 0.0);
+            for (int i = 0; i < N; ++i) {
+                const double Hi = op.H[i];
+                const int    row_offset = i * N;
+                for (int j = 0; j < N; ++j) {
+                    Q[row_offset + j] = Hi * D1_dense[row_offset + j];
+                }
+            }
+
+            std::vector<double> M(NN, 0.0);
+            for (int i = 0; i < N; ++i) {
+                for (int j = 0; j < N; ++j) {
+                    double sum = 0.0;
+                    for (int k = 0; k < N; ++k) {
+                        // D1^T(i,k) = D1(k,i)
+                        sum += D1_dense[k * N + i] * Q[k * N + j];
+                    }
+                    M[i * N + j] = sum;
+                }
+            }
+
+            // ------------------------------------------------------------------
+            // Compatible SBP second derivative:
+            //
+            //   H D2 + D1^T H D1 = 0
+            //   => H D2 = -M
+            //   => D2(i,j) = -M(i,j) / H(i)
+            //
+            // We store D2 as a dense matrix in row-major order.
+            // ------------------------------------------------------------------
+            op.D2_dense.assign(NN, 0.0);
+            for (int i = 0; i < N; ++i) {
+                const double invHi = 1.0 / op.H[i];
+                const int    row_offset = i * N;
+                for (int j = 0; j < N; ++j) {
+                    op.D2_dense[row_offset + j] = -invHi * M[row_offset + j];
+                }
+            }
+
             return op;
         }
 
