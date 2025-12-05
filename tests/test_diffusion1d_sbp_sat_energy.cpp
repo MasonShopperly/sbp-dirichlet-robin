@@ -92,6 +92,56 @@ int main()
     }
     const double E_H_initial = compute_energy_H(u0, D2);
 
+    // -----------------------------------------------------------------
+    // Rayleigh-quotient check for the compatible D2 on the sine mode.
+    //
+    // Let
+    //   lambda_D2 = (u0^T H (D2 u0)) / (u0^T H u0),
+    // which approximates the eigenvalue of D2 for the sine mode:
+    //   u_xx = -(2 pi)^2 u  =>  lambda_D2 ≈ -(2 pi)^2.
+    //
+    // The corresponding discrete amplitude decay rate predicted purely
+    // from D2 is
+    //   lambda_D2_amp = -nu * lambda_D2,
+    //
+    // to be compared with
+    //   lambda_exact = nu (2 pi)^2
+    // from the continuous analysis.
+    // -----------------------------------------------------------------
+    std::vector<double> D2u0(static_cast<std::size_t>(N), 0.0);
+    D2.apply(u0, D2u0);
+
+    double num = 0.0;
+    double den = 0.0;
+
+    for (int i = 0; i < N; ++i) {
+        const std::size_t idx = static_cast<std::size_t>(i);
+        const double Hi       = D2.H[idx];
+        const double ui       = u0[idx];
+        const double D2ui     = D2u0[idx];
+
+        num += Hi * ui * D2ui;
+        den += Hi * ui * ui;
+    }
+
+    cout << std::scientific << std::setprecision(9);
+
+    cout << "Rayleigh-quotient check for compatible D2 (Dirichlet [0,1]):\n";
+    cout << "  lambda_exact (amplitude decay rate) = " << lambda_exact << "\n";
+
+    if (den > 0.0) {
+        const double lambda_D2      = num / den;          // eigenvalue of D2 (≈ -(2 pi)^2)
+        const double lambda_D2_amp  = -nu * lambda_D2;    // predicted amplitude decay rate
+        const double lambda_D2_ratio = lambda_D2_amp / lambda_exact;
+
+        cout << "  lambda_D2 (eigenvalue of D2)       = " << lambda_D2 << "\n";
+        cout << "  -nu * lambda_D2 (from D2)          = " << lambda_D2_amp << "\n";
+        cout << "  (-nu * lambda_D2) / lambda_exact   = " << lambda_D2_ratio << "\n\n";
+    } else {
+        cout << "  WARNING: denominator in D2 Rayleigh quotient is non-positive; "
+             << "skipping D2-based rate estimate.\n\n";
+    }
+
     struct TauCase {
         double      tauL;
         double      tauR;
@@ -107,8 +157,6 @@ int main()
     };
 
     const std::vector<double> times = {0.25, 0.5, 0.75, 1.0};
-
-    cout << std::scientific << std::setprecision(9);
 
     for (const auto& tc : tau_cases) {
         cout << "------------------------------------------------------------\n";
