@@ -132,11 +132,20 @@ void SbpOperator1D::apply(const std::vector<double>& u,
     }
 
     // ------------------------------------------------------------------------
-    // Second derivative, p = 1, diagonal-norm, periodic stencil
+    // Second derivative, p = 1, diagonal-norm.
     //
-    // We implement a simple second-order periodic Laplacian:
+    // For cfg.d2_domain = SbpD2Domain::Periodic we implement a simple 2nd-order
+    // periodic Laplacian:
+    //
     //   (D2 u)_i = (u_{i+1} - 2 u_i + u_{i-1}) / h^2
+    //
     // with periodic wrap i = 0 <-> N-1. The corresponding H is chosen as H_i = h.
+    //
+    // For cfg.d2_domain = SbpD2Domain::Dirichlet01 we currently *do not* provide
+    // an implementation yet; instead we throw a clear runtime_error. The norm H
+    // for that case is constructed by makeSbp1D as the trapezoidal rule
+    // (H_0 = H_{N-1} = h/2, interior H_i = h) in preparation for a genuine SBP
+    // D2 with boundaries.
     // ------------------------------------------------------------------------
     if (cfg.kind == DerivativeKind::Second) {
         if (cfg.family != OperatorFamily::DiagonalFDClassical || cfg.degree != 1) {
@@ -144,20 +153,31 @@ void SbpOperator1D::apply(const std::vector<double>& u,
                                      "DiagonalFDClassical supported for Second derivative");
         }
 
-        if (N < 3) {
-            throw std::runtime_error("SbpOperator1D::apply (Second): N must be >= 3"
-                                     " for the periodic 3-point stencil");
+        if (cfg.d2_domain == SbpD2Domain::Periodic) {
+            if (N < 3) {
+                throw std::runtime_error("SbpOperator1D::apply (Second): N must be >= 3"
+                                         " for the periodic 3-point stencil");
+            }
+
+            const double inv_h2 = 1.0 / (h * h);
+
+            for (int i = 0; i < N; ++i) {
+                int im = (i == 0)     ? (N - 1) : (i - 1);
+                int ip = (i == N - 1) ? 0       : (i + 1);
+                Du[i] = (u[ip] - 2.0 * u[i] + u[im]) * inv_h2;
+            }
+
+            return;
         }
 
-        const double inv_h2 = 1.0 / (h * h);
-
-        for (int i = 0; i < N; ++i) {
-            int im = (i == 0)     ? (N - 1) : (i - 1);
-            int ip = (i == N - 1) ? 0       : (i + 1);
-            Du[i] = (u[ip] - 2.0 * u[i] + u[im]) * inv_h2;
+        if (cfg.d2_domain == SbpD2Domain::Dirichlet01) {
+            throw std::runtime_error(
+                "SbpOperator1D::apply (Second): non-periodic D2 on [0,1] "
+                "(SbpD2Domain::Dirichlet01) is not yet implemented"
+            );
         }
 
-        return;
+        throw std::runtime_error("SbpOperator1D::apply (Second): unsupported SbpD2Domain");
     }
 
     throw std::runtime_error("SbpOperator1D::apply: unsupported DerivativeKind");
@@ -234,7 +254,15 @@ SbpOperator1D makeSbp1D(const Sbp1DConfig& cfg,
     }
 
     // ------------------------------------------------------------------------
-    // Second derivative, p = 1, periodic Laplacian norm
+    // Second derivative, p = 1, diagonal-norm.
+    //
+    // For cfg.d2_domain = SbpD2Domain::Periodic we use a simple periodic
+    // Laplacian with H_i = h.
+    //
+    // For cfg.d2_domain = SbpD2Domain::Dirichlet01 we construct a trapezoidal
+    // norm consistent with the p = 1 first-derivative SBP operator on [0,1]
+    // (H_0 = H_{N-1} = h/2, H_i = h for 0 < i < N-1), in preparation for a
+    // boundary-compatible SBP D2.
     // ------------------------------------------------------------------------
     if (cfg.kind == DerivativeKind::Second) {
         if (cfg.family != OperatorFamily::DiagonalFDClassical || cfg.degree != 1) {
@@ -242,13 +270,31 @@ SbpOperator1D makeSbp1D(const Sbp1DConfig& cfg,
                                      "DiagonalFDClassical supported");
         }
 
-        // Periodic second derivative on [0,1) with N points:
-        // H_i = h for all i (no special boundary nodes).
-        op.H.assign(N, h);
-        return op;
+        if (cfg.d2_domain == SbpD2Domain::Periodic) {
+            // Periodic second derivative on [0,1) with N points:
+            // H_i = h for all i (no special boundary nodes).
+            op.H.assign(N, h);
+            return op;
+        }
+
+        if (cfg.d2_domain == SbpD2Domain::Dirichlet01) {
+            // Non-periodic [0,1] domain with Dirichlet boundaries. Use the
+            // trapezoidal norm consistent with the p = 1 SBP D1 operator.
+            op.H.assign(N, h);
+            if (N == 1) {
+                op.H[0] = h;
+            } else {
+                op.H[0]     = 0.5 * h;
+                op.H[N - 1] = 0.5 * h;
+            }
+            return op;
+        }
+
+        throw std::runtime_error("makeSbp1D (Second): unsupported SbpD2Domain");
     }
 
     throw std::runtime_error("makeSbp1D: unsupported DerivativeKind");
 }
 
 } // namespace sbplab
+
