@@ -65,11 +65,11 @@ int main()
     using std::cout;
     using std::endl;
 
-    cout << "test_diffusion1d_sbp_sat_conv: convergence for SBP–SAT 1D diffusion\n";
+    cout << "test_diffusion1d_sbp_sat_conv: baseline convergence for SBP–SAT 1D diffusion\n";
     cout << "PDE: u_t = nu u_xx on [0,1], homogeneous Dirichlet BCs\n";
     cout << "Exact mode: u(x,t) = exp(-lambda t) sin(2 pi x)\n";
     cout << "We measure global H-norm error at t_final for a grid refinement\n";
-    cout << "sequence and report observed convergence orders.\n\n";
+    cout << "sequence using the current compatible D2 + simple SAT prototype.\n\n";
 
     const double nu      = 0.1;
     const double t_final = 1.0;
@@ -154,10 +154,13 @@ int main()
     }
 
     cout << "\n";
-    cout << "Note: for the current compatible D2 = -H^{-1} D1^T H D1 on [0,1],\n";
-    cout << "we expect approximately 2nd-order global convergence in ||e||_H.\n";
-    cout << "The observed orders above provide a quantitative check against\n";
-    cout << "the design goals in the SBP–SAT diffusion notes.\n";
+    cout << "Note: this test uses the compatible second derivative\n";
+    cout << "  D2 = -H^{-1} D1^T H D1 on [0,1] with simple Dirichlet SAT\n";
+    cout << "  (tauL = tauR = nu). It serves as a baseline experiment:\n";
+    cout << "  the global H-norm error converges very slowly, and the\n";
+    cout << "  observed orders above quantify how far this baseline is\n";
+    cout << "  from the ~2nd-order global behaviour targeted by a\n";
+    cout << "  research-grade SBP–SAT D2 with boundaries.\n";
 
     return 0;
 }
