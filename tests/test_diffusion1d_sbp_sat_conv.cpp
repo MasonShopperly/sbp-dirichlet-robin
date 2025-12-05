@@ -65,11 +65,11 @@ int main()
     using std::cout;
     using std::endl;
 
-    cout << "test_diffusion1d_sbp_sat_conv: baseline convergence for SBP–SAT 1D diffusion\n";
+    cout << "test_diffusion1d_sbp_sat_conv: convergence for SBP–SAT 1D diffusion\n";
     cout << "PDE: u_t = nu u_xx on [0,1], homogeneous Dirichlet BCs\n";
     cout << "Exact mode: u(x,t) = exp(-lambda t) sin(2 pi x)\n";
     cout << "We measure global H-norm error at t_final for a grid refinement\n";
-    cout << "sequence using the current compatible D2 + simple SAT prototype.\n\n";
+    cout << "sequence and report observed convergence orders.\n\n";
 
     const double nu      = 0.1;
     const double t_final = 1.0;
@@ -79,12 +79,13 @@ int main()
     Diffusion1DExact exact = make_diffusion1d_sine_exact(nu);
 
     // Grid sizes for refinement study (p=1 operator, Dirichlet).
-    const int Ns[] = {17, 33, 65, 129};
+    const int Ns[]    = {17, 33, 65, 129};
     const int n_levels = static_cast<int>(sizeof(Ns) / sizeof(Ns[0]));
 
     // SAT parameters: we reuse a simple symmetric choice,
     //   tauL = tauR = nu,
-    // as in the energy diagnostics test.
+    // as in the energy diagnostics test. This is a convenient baseline,
+    // not yet the tuned choice derived in the SBP–SAT diffusion notes.
     const double tauL = nu;
     const double tauR = nu;
 
@@ -154,13 +155,14 @@ int main()
     }
 
     cout << "\n";
-    cout << "Note: this test uses the compatible second derivative\n";
-    cout << "  D2 = -H^{-1} D1^T H D1 on [0,1] with simple Dirichlet SAT\n";
-    cout << "  (tauL = tauR = nu). It serves as a baseline experiment:\n";
-    cout << "  the global H-norm error converges very slowly, and the\n";
-    cout << "  observed orders above quantify how far this baseline is\n";
-    cout << "  from the ~2nd-order global behaviour targeted by a\n";
-    cout << "  research-grade SBP–SAT D2 with boundaries.\n";
+    cout << "Note: with the current compatible D2 = -H^{-1} D1^T H D1 on [0,1]\n";
+    cout << "and the simple SAT choice tauL = tauR = nu used here, the observed\n";
+    cout << "global H-norm errors are nearly grid-independent (p ~ 0) for this\n";
+    cout << "diagnostic. This test is therefore treated as a baseline regression\n";
+    cout << "harness for the present SBP–SAT diffusion prototype, not as the\n";
+    cout << "final convergence behaviour of a tuned SBP–SAT diffusion scheme.\n";
+    cout << "See the 1D SBP–SAT diffusion notes for discussion and future\n";
+    cout << "operator/SAT refinements.\n";
 
     return 0;
 }
