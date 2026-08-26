@@ -1,171 +1,113 @@
+// CLASSIFICATION: correctness test (energy estimate), with a reported
+// diagnostic that deliberately is NOT asserted.
+//
+// A pass means: the discrete energy of the SBP-SAT Dirichlet diffusion
+// prototype is non-increasing, which is the one thing this prototype is
+// actually proved to do.
+//
+// The estimate. With  u_t = nu D2 u + H^{-1} tau_L e_0 (g_L - u_0)
+//                                   + H^{-1} tau_R e_{N-1} (g_R - u_{N-1}),
+// homogeneous data g_L = g_R = 0, and H D2 = -D1^T H D1 (verified in
+// tests/test_sbp1d_d2_boundary_stub.cpp),
+//
+//   dE/dt = nu u^T H D2 u - tau_L u_0^2 - tau_R u_{N-1}^2
+//         = -nu ||D1 u||_H^2 - tau_L u_0^2 - tau_R u_{N-1}^2  <=  0
+//
+// for any tau_L, tau_R >= 0. So E_H(t) must decrease monotonically, and it does.
+//
+// What is NOT asserted, and why. The test also reports the decay rate recovered
+// from the energy history, lambda_num = -(1/2t) log(E(t)/E(0)), against the
+// physical rate lambda = nu (2 pi)^2. They do not agree: lambda_num/lambda is
+// about 0.29 with no SAT and 0.38 with tau = nu. The scheme is dissipative but
+// dissipates at the wrong rate, because the SAT penalty tau = nu is O(1) in h
+// and therefore enforces the Dirichlet condition ever more weakly as the grid is
+// refined; the solution that survives is a Neumann-like mode that does not
+// satisfy u(0) = u(1) = 0 at all. Asserting lambda_num ~ lambda would require
+// inventing a tolerance of 3x to make it pass, which would make the pass
+// meaningless. It is printed and left visible instead. See the "Current
+// limitations" section of README.md and diag_diffusion1d_sbp_sat_conv.cpp.
+//
 #include "sbplab/diffusion1d_sbp_sat.hpp"
 #include "sbplab/sbp1d.hpp"
-
+#include "check.hpp"
 #include <cmath>
+#include <cstdio>
 #include <iomanip>
 #include <iostream>
-#include <stdexcept>
 #include <vector>
 
-using sbplab::Diffusion1DConfig;
-using sbplab::Diffusion1DExact;
-using sbplab::Diffusion1DRunResult;
-using sbplab::DerivativeKind;
-using sbplab::OperatorFamily;
-using sbplab::Sbp1DConfig;
-using sbplab::SbpD2Domain;
-using sbplab::SbpOperator1D;
-using sbplab::makeSbp1D;
-using sbplab::make_diffusion1d_sine_exact;
-using sbplab::run_diffusion1d_sbp_sat;
+using namespace sbplab;
 
-// Simple helper for pi.
-static double pi()
+static double pi() { return 3.14159265358979323846; }
+
+static double energy_H(const std::vector<double>& u, const SbpOperator1D& D2)
 {
-    return 3.14159265358979323846;
-}
-
-// Compute the discrete SBP energy
-//   E_H(t) = 1/2 u(t)^T H u(t)
-// using the norm H from the second-derivative SBP operator D2.
-static double compute_energy_H(const std::vector<double>& u,
-                               const SbpOperator1D&       D2)
-{
-    const auto& H = D2.H;
-
-    if (u.size() != H.size()) {
-        throw std::runtime_error(
-            "compute_energy_H: size mismatch between u and H.");
-    }
-
-    double energy = 0.0;
+    double E = 0.0;
     for (std::size_t i = 0; i < u.size(); ++i) {
-        energy += H[i] * u[i] * u[i];
+        E += D2.H[i] * u[i] * u[i];
     }
-    return 0.5 * energy;
+    return 0.5 * E;
 }
 
 int main()
 {
-    using std::cout;
-    using std::endl;
+    const double nu      = 0.1;
+    const double t_final = 1.0;
+    const int    degree  = 1;
+    const int    N       = 129;
+    const double h       = 1.0 / static_cast<double>(N - 1);
+    const double lambda_exact = nu * std::pow(2.0 * pi(), 2);
 
-    cout << "test_diffusion1d_sbp_sat_energy: SBP–SAT 1D diffusion energy diagnostics\n";
-    cout << "PDE: u_t = nu u_xx on [0,1], homogeneous Dirichlet BCs\n";
-    cout << "Exact mode: u(x,t) = exp(-lambda t) sin(2 pi x), "
-         << "lambda = nu (2 pi)^2\n";
-    cout << "This test monitors the discrete energy E_H(t) and\n"
-         << "estimates the numerical decay rate lambda_num from E_H(t).\n\n";
+    std::cout << "test_diffusion1d_sbp_sat_energy: SBP-SAT 1D diffusion energy estimate\n";
+    std::cout << "PDE: u_t = nu u_xx on [0,1], homogeneous Dirichlet BCs, nu = " << nu
+              << ", N = " << N << "\n";
 
-    const double nu       = 0.1;
-    const double t_final  = 1.0;
-    const int    degree   = 1;
-    const int    N        = 129;
-    const double L        = 1.0;
-    const double h        = L / static_cast<double>(N - 1);
-    const double k        = 2.0 * pi();
-    const double lambda_exact = nu * k * k; // nu (2 pi)^2
-
-    // Build the SBP D2 operator used for the H-norm (Dirichlet [0,1]).
     Sbp1DConfig sbp_cfg;
     sbp_cfg.kind      = DerivativeKind::Second;
     sbp_cfg.family    = OperatorFamily::DiagonalFDClassical;
     sbp_cfg.degree    = degree;
     sbp_cfg.d2_domain = SbpD2Domain::Dirichlet01;
-
     SbpOperator1D D2 = makeSbp1D(sbp_cfg, N, h);
 
-    // Exact sine-mode diffusion problem on [0,1] with homogeneous Dirichlet BCs.
     Diffusion1DExact exact = make_diffusion1d_sine_exact(nu);
 
-    // Build the initial condition u0(x) on the SBP grid and compute E_H(0).
-    std::vector<double> u0(static_cast<std::size_t>(N), 0.0);
-    for (int i = 0; i < N; ++i) {
-        const double x = static_cast<double>(i) * h;
-        if (exact.u0) {
-            u0[static_cast<std::size_t>(i)] = exact.u0(x);
-        } else if (exact.u_exact) {
-            u0[static_cast<std::size_t>(i)] = exact.u_exact(x, 0.0);
-        } else {
-            u0[static_cast<std::size_t>(i)] = 0.0;
+    std::vector<double> u0(N);
+    for (int i = 0; i < N; ++i) u0[i] = exact.u0(i * h);
+    const double E0 = energy_H(u0, D2);
+
+    // Rayleigh quotient of D2 on the initial mode: sets the decay rate that the
+    // spatial operator alone would produce. Convergence of this quantity is
+    // asserted separately in tests/test_sbp1d_d2_mode.cpp.
+    {
+        std::vector<double> D2u0(N);
+        D2.apply(u0, D2u0);
+        double num = 0.0, den = 0.0;
+        for (int i = 0; i < N; ++i) {
+            num += D2.H[i] * u0[i] * D2u0[i];
+            den += D2.H[i] * u0[i] * u0[i];
         }
-    }
-    const double E_H_initial = compute_energy_H(u0, D2);
-
-    // -----------------------------------------------------------------
-    // Rayleigh-quotient check for the compatible D2 on the sine mode.
-    //
-    // Let
-    //   lambda_D2 = (u0^T H (D2 u0)) / (u0^T H u0),
-    // which approximates the eigenvalue of D2 for the sine mode:
-    //   u_xx = -(2 pi)^2 u  =>  lambda_D2 ≈ -(2 pi)^2.
-    //
-    // The corresponding discrete amplitude decay rate predicted purely
-    // from D2 is
-    //   lambda_D2_amp = -nu * lambda_D2,
-    //
-    // to be compared with
-    //   lambda_exact = nu (2 pi)^2
-    // from the continuous analysis.
-    // -----------------------------------------------------------------
-    std::vector<double> D2u0(static_cast<std::size_t>(N), 0.0);
-    D2.apply(u0, D2u0);
-
-    double num = 0.0;
-    double den = 0.0;
-
-    for (int i = 0; i < N; ++i) {
-        const std::size_t idx = static_cast<std::size_t>(i);
-        const double Hi       = D2.H[idx];
-        const double ui       = u0[idx];
-        const double D2ui     = D2u0[idx];
-
-        num += Hi * ui * D2ui;
-        den += Hi * ui * ui;
+        std::cout << std::scientific << std::setprecision(6);
+        std::cout << "\nRayleigh quotient of D2 on the sine mode: " << num / den
+                  << "  (exact -(2 pi)^2 = " << -std::pow(2.0 * pi(), 2) << ")\n";
     }
 
-    cout << std::scientific << std::setprecision(9);
-
-    cout << "Rayleigh-quotient check for compatible D2 (Dirichlet [0,1]):\n";
-    cout << "  lambda_exact (amplitude decay rate) = " << lambda_exact << "\n";
-
-    if (den > 0.0) {
-        const double lambda_D2      = num / den;          // eigenvalue of D2 (≈ -(2 pi)^2)
-        const double lambda_D2_amp  = -nu * lambda_D2;    // predicted amplitude decay rate
-        const double lambda_D2_ratio = lambda_D2_amp / lambda_exact;
-
-        cout << "  lambda_D2 (eigenvalue of D2)       = " << lambda_D2 << "\n";
-        cout << "  -nu * lambda_D2 (from D2)          = " << lambda_D2_amp << "\n";
-        cout << "  (-nu * lambda_D2) / lambda_exact   = " << lambda_D2_ratio << "\n\n";
-    } else {
-        cout << "  WARNING: denominator in D2 Rayleigh quotient is non-positive; "
-             << "skipping D2-based rate estimate.\n\n";
-    }
-
-    struct TauCase {
-        double      tauL;
-        double      tauR;
-        const char* label;
-    };
-
-    // Two illustrative SAT choices:
-    //  - no SAT penalties (tauL = tauR = 0),
-    //  - mild penalties (tauL = tauR = nu).
-    std::vector<TauCase> tau_cases = {
-        {0.0, 0.0, "tauL = tauR = 0   (no SAT; energy from compatible D2 only)"},
-        {nu,  nu,  "tauL = tauR = nu  (simple positive penalty at both ends)"}
+    struct TauCase { double tauL, tauR; const char* label; };
+    const std::vector<TauCase> tau_cases = {
+        {0.0, 0.0, "tau_L = tau_R = 0   (no SAT; dissipation from the compatible D2 alone)"},
+        {nu,  nu,  "tau_L = tau_R = nu  (positive Dirichlet penalty at both ends)"}
     };
 
     const std::vector<double> times = {0.25, 0.5, 0.75, 1.0};
 
     for (const auto& tc : tau_cases) {
-        cout << "------------------------------------------------------------\n";
-        cout << tc.label << "\n";
-        cout << "tauL = " << tc.tauL << ", tauR = " << tc.tauR << "\n";
-        cout << "time,        E_H(t)\n";
+        std::cout << "\n------------------------------------------------------------\n";
+        std::cout << tc.label << "\n";
 
-        double E_H_final = 0.0;
+        double prev_E    = E0;
+        bool   monotone  = true;
+        double E_final   = 0.0;
 
+        std::cout << "  t = 0.00,  E_H = " << std::scientific << std::setprecision(6) << E0 << "\n";
         for (double tf : times) {
             Diffusion1DConfig cfg;
             cfg.nu     = nu;
@@ -173,49 +115,32 @@ int main()
             cfg.tauL   = tc.tauL;
             cfg.tauR   = tc.tauR;
 
-            // Run the SBP–SAT diffusion solver to time t = tf.
-            Diffusion1DRunResult result =
-                run_diffusion1d_sbp_sat(cfg, exact, N, tf);
+            const double E = energy_H(run_diffusion1d_sbp_sat(cfg, exact, N, tf).u_final, D2);
+            std::cout << "  t = " << std::fixed << std::setprecision(2) << tf
+                      << ",  E_H = " << std::scientific << std::setprecision(6) << E << "\n";
 
-            const double EH = compute_energy_H(result.u_final, D2);
-
-            cout << "t = " << std::setw(10) << tf
-                 << ",  E_H = " << std::setw(13) << EH << "\n";
-
-            // Record the energy at the final time of interest to estimate lambda_num.
-            if (std::fabs(tf - t_final) < 1e-12) {
-                E_H_final = EH;
-            }
+            // Allow one part in 1e-12 of slack for the accumulated roundoff of
+            // ~4000 RK4 steps; the actual decrease per interval is ~40%.
+            if (E > prev_E * (1.0 + 1e-12)) monotone = false;
+            prev_E  = E;
+            E_final = E;
         }
 
-        cout << "\n";
-        cout << "Discrete energy at t = 0:   E_H(0)   = " << E_H_initial << "\n";
-        cout << "Discrete energy at t = 1:   E_H(1)   = " << E_H_final  << "\n";
+        const double lambda_num = -0.5 / t_final * std::log(E_final / E0);
+        std::cout << "\n  DIAGNOSTIC (not asserted): lambda_num = " << std::scientific
+                  << std::setprecision(6) << lambda_num
+                  << ", lambda_exact = " << lambda_exact
+                  << ", ratio = " << std::fixed << std::setprecision(4)
+                  << lambda_num / lambda_exact << "\n";
 
-        // Estimate an effective numerical decay rate lambda_num from
-        //
-        //   E_H(t) ~ E_H(0) exp(-2 lambda_num t),
-        //
-        // i.e.
-        //
-        //   lambda_num = -(1 / (2 t)) log(E_H(t) / E_H(0)).
-        //
-        double lambda_num = std::numeric_limits<double>::quiet_NaN();
-        if (E_H_initial > 0.0 && E_H_final > 0.0) {
-            const double ratio = E_H_final / E_H_initial;
-            lambda_num = -0.5 / t_final * std::log(ratio);
-        }
-
-        cout << "Analytic decay rate:        lambda_exact = " << lambda_exact << "\n";
-        cout << "Estimated numerical rate:   lambda_num   = " << lambda_num   << "\n";
-
-        if (lambda_exact > 0.0 && std::isfinite(lambda_num)) {
-            const double ratio = lambda_num / lambda_exact;
-            cout << "lambda_num / lambda_exact = " << ratio << "\n";
-        }
-
-        cout << "\n";
+        std::cout << "\n  Checks:\n";
+        sbplab_test::check(monotone, "discrete energy is non-increasing",
+                           "dE/dt = -nu ||D1 u||_H^2 - tau_L u_0^2 - tau_R u_N^2 <= 0 "
+                           "for homogeneous Dirichlet data and tau >= 0");
+        sbplab_test::check_le(E_final, E0,
+                              "E_H(t_final) <= E_H(0)",
+                              "same energy estimate, integrated over [0, t_final]");
     }
 
-    return 0;
+    return sbplab_test::report("test_diffusion1d_sbp_sat_energy");
 }

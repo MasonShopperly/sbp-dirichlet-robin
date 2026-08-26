@@ -1,7 +1,20 @@
+// CLASSIFICATION: correctness test.
+//
+// A pass means: the discrete integration-by-parts identity implied by the SBP
+// property holds to roundoff for arbitrary grid functions u, v:
+//
+//     v^T H D1 u = -(D1 v)^T H u + v_{N-1} u_{N-1} - v_0 u_0.
+//
+// This is the discrete mirror of  \int u_x v = [u v] - \int u v_x  and follows
+// directly from H D1 + (H D1)^T = E. It is checked separately from the matrix
+// identity because it is the form the energy method actually uses.
+//
 #include "sbplab/sbp1d.hpp"
+#include "check.hpp"
 #include <cmath>
 #include <iostream>
 #include <iomanip>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -10,9 +23,8 @@ double dot_weighted(const std::vector<double>& a,
                     const std::vector<double>& b,
                     const std::vector<double>& H)
 {
-    const std::size_t N = a.size();
     double s = 0.0;
-    for (std::size_t i = 0; i < N; ++i) {
+    for (std::size_t i = 0; i < a.size(); ++i) {
         s += a[i] * H[i] * b[i];
     }
     return s;
@@ -24,10 +36,9 @@ int main()
 {
     using namespace sbplab;
 
-    std::cout << "test_sbp1d_ibp: discrete integration-by-parts for p=1 SBP D1\n";
+    std::cout << "test_sbp1d_ibp: discrete integration by parts for the p = 1 SBP D1\n";
 
-    // Use a modest grid on [0,1].
-    const int    N = 17; // number of grid points
+    const int    N = 17;
     const double h = 1.0 / static_cast<double>(N - 1);
 
     Sbp1DConfig cfg;
@@ -37,47 +48,43 @@ int main()
 
     SbpOperator1D D = makeSbp1D(cfg, N, h);
 
-    // Build grid and two smooth test vectors u, v.
+    // Two unrelated smooth test functions. The identity is algebraic, so it must
+    // hold for any u and v; these are chosen only so that no term is trivially
+    // zero (v is not periodic, so the boundary term does not vanish).
     std::vector<double> x(N), u(N), v(N), dudx(N), dvdx(N);
-    for (int i = 0; i < N; ++i) {
-        x[i] = static_cast<double>(i) * h;
-    }
-
-    // Example choices:
-    //   u(x) = sin(2*pi*x),
-    //   v(x) = cos(2*pi*x) + x.
     const double two_pi = 2.0 * M_PI;
     for (int i = 0; i < N; ++i) {
-        double xi = x[i];
-        u[i] = std::sin(two_pi * xi);
-        v[i] = std::cos(two_pi * xi) + xi;
+        x[i] = static_cast<double>(i) * h;
+        u[i] = std::sin(two_pi * x[i]);
+        v[i] = std::cos(two_pi * x[i]) + x[i];
     }
 
-    // Compute numerical derivatives D1 u and D1 v.
     D.apply(u, dudx);
     D.apply(v, dvdx);
 
-    // Discrete integration-by-parts identity:
-    //
-    //   v^T H D1 u = - (D1 v)^T H u + v_N u_N - v_0 u_0.
-    //
-    const double lhs = dot_weighted(v, dudx, D.H);
-
+    const double lhs           = dot_weighted(v, dudx, D.H);
     const double boundary_term = v[N - 1] * u[N - 1] - v[0] * u[0];
-    const double rhs = -dot_weighted(dvdx, u, D.H) + boundary_term;
-
-    const double diff = lhs - rhs;
-    const double abs_diff = std::fabs(diff);
+    const double rhs           = -dot_weighted(dvdx, u, D.H) + boundary_term;
+    const double abs_diff      = std::fabs(lhs - rhs);
 
     std::cout << std::setprecision(16) << std::scientific;
     std::cout << "\nDiscrete IBP check on [0,1] with N = " << N << ":\n";
-    std::cout << "  lhs = v^T H D1 u        = " << lhs << "\n";
+    std::cout << "  lhs = v^T H D1 u                        = " << lhs << "\n";
     std::cout << "  rhs = -(D1 v)^T H u + v_N u_N - v_0 u_0 = " << rhs << "\n";
-    std::cout << "  lhs - rhs = " << diff << "\n";
     std::cout << "  |lhs - rhs| = " << abs_diff << "\n\n";
 
-    std::cout << "If |lhs - rhs| is near machine precision, the discrete\n"
-              << "integration-by-parts identity holds for this SBP operator.\n";
+    // Tolerance: both sides are sums of N products accumulated in sequence, so
+    // the rounding is bounded by roughly N * eps * |lhs|. With N = 17 and
+    // |lhs| ~ 3.06 that is 1.2e-14; the observed difference is 4.4e-16 (2 ulp).
+    // A broken SBP closure would violate the identity at O(1).
+    const double tol = static_cast<double>(N) * std::numeric_limits<double>::epsilon()
+                       * std::fabs(lhs);
 
-    return 0;
+    std::cout << "Checks:\n";
+    sbplab_test::check_le(abs_diff, tol,
+                          "discrete integration by parts",
+                          "algebraic consequence of H D1 + (H D1)^T = E; admissible error is "
+                          "the accumulated roundoff of an N-term dot product");
+
+    return sbplab_test::report("test_sbp1d_ibp");
 }

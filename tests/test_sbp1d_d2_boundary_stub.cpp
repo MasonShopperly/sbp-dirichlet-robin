@@ -1,24 +1,96 @@
+// CLASSIFICATION: correctness test.
+//
+// A pass means: the compatible second derivative D2 = -H^{-1} D1^T H D1 on
+// [0,1] has exactly the properties it is built to have, AND exactly the defect
+// it is known to have. Both halves are asserted, because the defect is not an
+// accident of this implementation - it is what the construction produces, and
+// pretending otherwise is how the old version of this file printed a diverging
+// error under the heading "Expected behaviour: H-norm error ~ O(h^2)" and then
+// reported success.
+//
+// What it has (all exact algebraic identities):
+//   H is the trapezoidal norm consistent with the p = 1 D1.
+//   H D2 + D1^T H D1 = 0, so D2 is compatible by construction.
+//   M = D1^T H D1 is symmetric positive semi-definite, so u^T H D2 u <= 0 and
+//   the operator is energy-dissipative. This is the property the SBP-SAT
+//   diffusion energy test relies on and it genuinely holds.
+//
+// What it does not have: consistency with u_xx at the closure rows.
+//
+//   The full SBP second derivative is  H D2 = -D1^T H D1 + B S,  where B S is
+//   the boundary-derivative term (B = diag(-1,0,...,0,1), S a one-sided
+//   approximation of d/dx). This implementation drops B S entirely. A row of a
+//   consistent u_xx approximation must have moments
+//
+//       sum_j D2(i,j) = 0,   sum_j D2(i,j) (x_j - x_i) = 0,
+//       sum_j D2(i,j) (x_j - x_i)^2 / 2 = 1,
+//
+//   and without B S the closure rows fail the last two:
+//
+//       row 0     first moment  = +2/h   (should be 0)  -> truncation error O(1/h)
+//       row N-1   first moment  = -2/h   (should be 0)  -> truncation error O(1/h)
+//       row 1     second moment = 3/4    (should be 1)  -> truncation error O(1)
+//       row N-2   second moment = 3/4    (should be 1)  -> truncation error O(1)
+//
+//   Concretely, (D2 u)_0 = (2/h) u_x(0) + (3/2) u_xx(0) + O(h), so the pointwise
+//   boundary error grows like 1/h under refinement, and the whole-grid H-norm
+//   error, which weights that node by sqrt(H_0) = sqrt(h/2), grows like
+//   h^{-1/2}: an observed "convergence order" of -1/2.
+//
+// The interior rows are fine: they are the wide stencil
+// (u_{i+2} - 2 u_i + u_{i-2}) / (4 h^2), consistent and second-order accurate.
+//
+// This defect is why tests/diag_diffusion1d_sbp_sat_conv.cpp is a diagnostic and
+// not a test. See the "Current limitations" section of README.md.
+//
 #include "sbplab/sbp1d.hpp"
-
+#include "check.hpp"
 #include <cmath>
-#include <exception>
 #include <iomanip>
 #include <iostream>
-#include <stdexcept>
+#include <limits>
 #include <vector>
 
 namespace {
 
 double pi() { return 3.14159265358979323846; }
+double u_sine(double x)    { return std::sin(2.0 * pi() * x); }
+double u_sine_x(double x)  { return  2.0 * pi() * std::cos(2.0 * pi() * x); }
+double u_sine_xx(double x) { return -std::pow(2.0 * pi(), 2) * std::sin(2.0 * pi() * x); }
 
-double u_sine(double x)
+sbplab::SbpOperator1D make_d2(int N, double h)
 {
-    return std::sin(2.0 * pi() * x);
+    sbplab::Sbp1DConfig cfg;
+    cfg.degree    = 1;
+    cfg.kind      = sbplab::DerivativeKind::Second;
+    cfg.family    = sbplab::OperatorFamily::DiagonalFDClassical;
+    cfg.d2_domain = sbplab::SbpD2Domain::Dirichlet01;
+    return sbplab::makeSbp1D(cfg, N, h);
 }
 
-double u_sine_xx(double x)
+// Dense p = 1 SBP D1, obtained by applying the real operator to basis vectors.
+//
+// Deliberately not a hard-coded stencil. makeSbp1D builds its own dense D1
+// internally when it forms D2, so if that internal copy ever drifted from
+// SbpOperator1D::apply, a hard-coded reference here would agree with neither and
+// the compatibility check below would still pass. Driving it through apply()
+// makes this test compare D2 against the D1 that the rest of the suite verifies.
+std::vector<double> make_d1_dense(int N, double h)
 {
-    return -std::pow(2.0 * pi(), 2) * std::sin(2.0 * pi() * x);
+    sbplab::Sbp1DConfig cfg;
+    cfg.degree = 1;
+    cfg.kind   = sbplab::DerivativeKind::First;
+    cfg.family = sbplab::OperatorFamily::DiagonalFDClassical;
+    sbplab::SbpOperator1D D1op = sbplab::makeSbp1D(cfg, N, h);
+
+    std::vector<double> D1(N * N, 0.0), e(N, 0.0), w(N, 0.0);
+    for (int j = 0; j < N; ++j) {
+        std::fill(e.begin(), e.end(), 0.0);
+        e[j] = 1.0;
+        D1op.apply(e, w);
+        for (int i = 0; i < N; ++i) D1[i * N + j] = w[i];
+    }
+    return D1;
 }
 
 } // namespace
@@ -26,273 +98,233 @@ double u_sine_xx(double x)
 int main()
 {
     using namespace sbplab;
+    const double eps = std::numeric_limits<double>::epsilon();
 
-    std::cout << "test_sbp1d_d2_boundary_stub: non-periodic p=1 SBP D2 on [0,1]\n"
-              << "  - diagonal trapezoidal H\n"
-              << "  - D2 built via D2 = -H^{-1} D1^T H D1\n\n";
+    std::cout << "test_sbp1d_d2_boundary_stub: compatible p = 1 SBP D2 on [0,1]\n"
+              << "  D2 = -H^{-1} D1^T H D1, trapezoidal H, no boundary term B S\n\n";
 
     // ------------------------------------------------------------------
-    // 1) Check that H matches the trapezoidal rule on [0,1]:
-    //
-    //    H_0 = H_{N-1} = h/2,   H_i = h for 0 < i < N-1.
+    // 1) H is the trapezoidal norm.
     // ------------------------------------------------------------------
     {
         const int    N = 8;
         const double h = 1.0 / static_cast<double>(N - 1);
-
-        Sbp1DConfig cfg;
-        cfg.degree    = 1;
-        cfg.kind      = DerivativeKind::Second;
-        cfg.family    = OperatorFamily::DiagonalFDClassical;
-        cfg.d2_domain = SbpD2Domain::Dirichlet01;
-
-        SbpOperator1D D = makeSbp1D(cfg, N, h);
+        SbpOperator1D D = make_d2(N, h);
 
         double max_H_error = 0.0;
-
-        std::cout << "Diagonal norm H (H_i / h) for N = " << N << ":\n";
         for (int i = 0; i < N; ++i) {
-            const double Hi_over_h = D.H[i] / h;
-            const double H_ref     = ((i == 0) || (i == N - 1)) ? 0.5 * h : h;
-            max_H_error            = std::max(max_H_error, std::fabs(D.H[i] - H_ref));
-
-            std::cout << "  i = " << i
-                      << ", H[i] = " << std::setprecision(8) << std::scientific << D.H[i]
-                      << ", H[i]/h = " << std::setprecision(4) << Hi_over_h
-                      << "\n";
+            const double H_ref = ((i == 0) || (i == N - 1)) ? 0.5 * h : h;
+            max_H_error = std::max(max_H_error, std::fabs(D.H[i] - H_ref));
         }
-
-        std::cout << "\nMax deviation of H from trapezoidal rule: "
-                  << std::setprecision(6) << std::scientific << max_H_error << "\n\n";
-
-        if (max_H_error > 1e-14) {
-            std::cerr << "ERROR: H does not match trapezoidal rule within tolerance.\n";
-            return 1;
-        }
+        std::cout << "1) Diagonal norm\n";
+        sbplab_test::check_le(max_H_error, 4.0 * eps * h,
+                              "H equals the trapezoidal rule",
+                              "H must match the p = 1 D1 norm exactly for compatibility");
     }
 
     // ------------------------------------------------------------------
-    // 2) Convergence test: u(x) = sin(2 pi x), u_xx = -(2 pi)^2 sin(2 pi x).
-    //
-    // We expect approx. 2nd-order convergence in the H-norm.
-    // ------------------------------------------------------------------
-    {
-        std::cout << "Convergence test: u(x) = sin(2 pi x) on [0,1]\n";
-        std::cout << "Expected behaviour: H-norm error ~ O(h^2)\n\n";
-
-        std::vector<int>    Ns   = {17, 33, 65, 129};
-        std::vector<double> hs;
-        std::vector<double> errs;
-
-        for (int k = 0; k < static_cast<int>(Ns.size()); ++k) {
-            const int    N = Ns[k];
-            const double h = 1.0 / static_cast<double>(N - 1);
-
-            hs.push_back(h);
-
-            Sbp1DConfig cfg;
-            cfg.degree    = 1;
-            cfg.kind      = DerivativeKind::Second;
-            cfg.family    = OperatorFamily::DiagonalFDClassical;
-            cfg.d2_domain = SbpD2Domain::Dirichlet01;
-
-            SbpOperator1D D = makeSbp1D(cfg, N, h);
-
-            std::vector<double> x(N), u(N), uxx_exact(N), Du(N);
-            for (int i = 0; i < N; ++i) {
-                x[i]         = i * h;
-                u[i]         = u_sine(x[i]);
-                uxx_exact[i] = u_sine_xx(x[i]);
-            }
-
-            D.apply(u, Du);
-
-            double err2 = 0.0;
-            for (int i = 0; i < N; ++i) {
-                const double e = Du[i] - uxx_exact[i];
-                err2 += D.H[i] * e * e;
-            }
-
-            const double err = std::sqrt(err2);
-            errs.push_back(err);
-        }
-
-        std::cout << "N, h, ||D2 u - u_xx||_H, observed order\n";
-
-        for (int k = 0; k < static_cast<int>(Ns.size()); ++k) {
-            double p = std::nan("");
-            if (k > 0) {
-                const double r = errs[k - 1] / errs[k];
-                p = std::log(r) / std::log(2.0);
-            }
-
-            std::cout << "N = " << std::setw(4) << Ns[k]
-                      << ", h = " << std::setprecision(7) << std::scientific << hs[k]
-                      << ", ||e||_H = " << std::setprecision(7) << std::scientific << errs[k];
-
-            if (k == 0) {
-                std::cout << ", p =   ---";
-            } else {
-                std::cout << ", p = " << std::setprecision(4) << std::fixed << p;
-            }
-            std::cout << "\n";
-        }
-
-        std::cout << "\n";
-    }
-
-    // ------------------------------------------------------------------
-    // 3) SBP structure check:
-    //
-    // For N = 8, we reconstruct:
-    //
-    //   HD2 = diag(H) * D2
-    //   M   = D1^T H D1   (with p=1 SBP D1)
-    //
-    // and verify that HD2 + M ≈ 0 (i.e. HD2 + D1^T H D1 ≈ 0) and that
-    // M is symmetric positive semi-definite.
+    // 2) Compatibility and dissipativity.
     // ------------------------------------------------------------------
     {
         const int    N = 8;
         const double h = 1.0 / static_cast<double>(N - 1);
+        SbpOperator1D D2op = make_d2(N, h);
+        const std::vector<double> D1 = make_d1_dense(N, h);
 
-        Sbp1DConfig cfg;
-        cfg.degree    = 1;
-        cfg.kind      = DerivativeKind::Second;
-        cfg.family    = OperatorFamily::DiagonalFDClassical;
-        cfg.d2_domain = SbpD2Domain::Dirichlet01;
-
-        SbpOperator1D D2_op = makeSbp1D(cfg, N, h);
-
-        if (static_cast<int>(D2_op.D2_dense.size()) != N * N) {
-            std::cerr << "ERROR: D2_dense has unexpected size; expected N*N.\n";
-            return 1;
-        }
-
-        // Build p=1 SBP D1 as a dense matrix (consistent with makeSbp1D).
-        const double inv_h = 1.0 / h;
-        std::vector<double> D1_dense(N * N, 0.0);
-
-        // Row 0: forward difference
-        D1_dense[0 * N + 0] = -inv_h;
-        D1_dense[0 * N + 1] =  inv_h;
-
-        // Interior: centered difference
-        for (int i = 1; i <= N - 2; ++i) {
-            D1_dense[i * N + (i - 1)] = -0.5 * inv_h;
-            D1_dense[i * N + (i + 1)] =  0.5 * inv_h;
-        }
-
-        // Row N-1: backward difference
-        D1_dense[(N - 1) * N + (N - 2)] = -inv_h;
-        D1_dense[(N - 1) * N + (N - 1)] =  inv_h;
-
-        // HD2 = diag(H) * D2
-        std::vector<double> HD2(N * N, 0.0);
-        for (int i = 0; i < N; ++i) {
-            const double Hi         = D2_op.H[i];
-            const int    row_offset = i * N;
-            for (int j = 0; j < N; ++j) {
-                HD2[row_offset + j] = Hi * D2_op.D2_dense[row_offset + j];
-            }
-        }
-
-        // Q = H D1
-        std::vector<double> Q(N * N, 0.0);
-        for (int i = 0; i < N; ++i) {
-            const double Hi         = D2_op.H[i];
-            const int    row_offset = i * N;
-            for (int j = 0; j < N; ++j) {
-                Q[row_offset + j] = Hi * D1_dense[row_offset + j];
-            }
-        }
-
-        // M = D1^T H D1 = D1^T Q
+        // M = D1^T H D1
         std::vector<double> M(N * N, 0.0);
         for (int i = 0; i < N; ++i) {
             for (int j = 0; j < N; ++j) {
-                double sum = 0.0;
+                double s = 0.0;
                 for (int k = 0; k < N; ++k) {
-                    sum += D1_dense[k * N + i] * Q[k * N + j];
+                    s += D1[k * N + i] * D2op.H[k] * D1[k * N + j];
                 }
-                M[i * N + j] = sum;
+                M[i * N + j] = s;
             }
         }
 
-        // Check symmetry of M and positivity of v^T M v for a few test vectors.
-        double max_sym_diff = 0.0;
+        double max_sym = 0.0, max_res = 0.0;
         for (int i = 0; i < N; ++i) {
             for (int j = 0; j < N; ++j) {
-                const double diff = std::fabs(M[i * N + j] - M[j * N + i]);
-                max_sym_diff      = std::max(max_sym_diff, diff);
+                max_sym = std::max(max_sym, std::fabs(M[i * N + j] - M[j * N + i]));
+                max_res = std::max(max_res,
+                                   std::fabs(D2op.H[i] * D2op.D2_dense[i * N + j] + M[i * N + j]));
             }
         }
-
-        std::cout << "Max asymmetry of M = D1^T H D1: "
-                  << std::setprecision(6) << std::scientific << max_sym_diff << "\n";
 
         auto quad_form = [&](const std::vector<double>& v) {
             double val = 0.0;
             for (int i = 0; i < N; ++i) {
-                double row_sum = 0.0;
-                for (int j = 0; j < N; ++j) {
-                    row_sum += M[i * N + j] * v[j];
-                }
-                val += v[i] * row_sum;
+                double row = 0.0;
+                for (int j = 0; j < N; ++j) row += M[i * N + j] * v[j];
+                val += v[i] * row;
             }
             return val;
         };
 
-        std::vector<double> v1(N, 0.0), v2(N, 0.0), v3(N, 0.0);
+        std::vector<double> v1(N), v2(N), v3(N);
         for (int i = 0; i < N; ++i) {
-            const double x = static_cast<double>(i) * h;
+            const double x = i * h;
             v1[i] = std::sin(pi() * x);
             v2[i] = std::cos(pi() * x);
-            v3[i] = (i == 0 || i == N - 1) ? 0.0 : 1.0; // interior-only vector
+            v3[i] = (i == 0 || i == N - 1) ? 0.0 : 1.0;
         }
 
-        const double q1 = quad_form(v1);
-        const double q2 = quad_form(v2);
-        const double q3 = quad_form(v3);
+        std::cout << "\n2) Compatibility and dissipativity\n";
 
-        std::cout << "Quadratic forms v^T M v for test vectors:\n"
-                  << "  q1 (sin(pi x)) = " << std::setprecision(6) << std::scientific << q1 << "\n"
-                  << "  q2 (cos(pi x)) = " << std::setprecision(6) << std::scientific << q2 << "\n"
-                  << "  q3 (interior)  = " << std::setprecision(6) << std::scientific << q3 << "\n\n";
+        // Entries of H D2 and of M are O(1/h) = O(7) here and are formed by an
+        // N-term inner product, so N * eps * O(1/h) ~ 1e-14 is the roundoff
+        // scale. 1e-12 leaves two orders of margin; a genuine incompatibility
+        // would appear at O(1/h^2).
+        sbplab_test::check_le(max_res, 1e-12,
+                              "H D2 + D1^T H D1 = 0",
+                              "D2 is defined as -H^{-1} D1^T H D1, so this identity is exact "
+                              "up to the roundoff of an N-term inner product");
+        sbplab_test::check_le(max_sym, 1e-12,
+                              "M = D1^T H D1 is symmetric",
+                              "X^T A X is symmetric for symmetric A; H is diagonal");
+        sbplab_test::check_ge(std::min(std::min(quad_form(v1), quad_form(v2)), quad_form(v3)),
+                              -1e-10,
+                              "M is positive semi-definite on the test vectors",
+                              "v^T M v = ||D1 v||_H^2 >= 0; this is what makes u^T H D2 u <= 0 "
+                              "and the SBP-SAT diffusion scheme energy-dissipative");
+    }
 
-        // HD2 + M should be (numerically) ~ 0.
-        double max_HD2_plus_M = 0.0;
-        for (int i = 0; i < N; ++i) {
+    // ------------------------------------------------------------------
+    // 3) Row-by-row consistency moments: which rows approximate u_xx at all.
+    // ------------------------------------------------------------------
+    {
+        const int    N = 16;
+        const double h = 1.0 / static_cast<double>(N - 1);
+        SbpOperator1D D = make_d2(N, h);
+
+        auto moments = [&](int i, double& m0, double& m1, double& m2) {
+            m0 = m1 = m2 = 0.0;
             for (int j = 0; j < N; ++j) {
-                const double val = HD2[i * N + j] + M[i * N + j];
-                max_HD2_plus_M   = std::max(max_HD2_plus_M, std::fabs(val));
+                const double d = (j - i) * h;
+                const double a = D.D2_dense[i * N + j];
+                m0 += a;
+                m1 += a * d;
+                m2 += a * d * d * 0.5;
+            }
+        };
+
+        std::cout << "\n3) Consistency moments per row (need 0, 0, 1 for a u_xx approximation)\n";
+        double m0, m1, m2;
+        double worst_interior = 0.0, worst_m0 = 0.0;
+        for (int i = 2; i <= N - 3; ++i) {
+            moments(i, m0, m1, m2);
+            worst_interior = std::max(worst_interior,
+                                      std::max(std::fabs(m1), std::fabs(m2 - 1.0)));
+        }
+        for (int i = 0; i < N; ++i) {
+            moments(i, m0, m1, m2);
+            worst_m0 = std::max(worst_m0, std::fabs(m0));
+            if (i < 3 || i > N - 4) {
+                std::cout << "   row " << std::setw(2) << i
+                          << ": sum = " << std::scientific << std::setprecision(2) << m0
+                          << ", 1st moment = " << std::fixed << std::setprecision(4) << m1
+                          << ", 2nd moment = " << m2 << "\n";
             }
         }
 
-        std::cout << "Max |HD2 + D1^T H D1| entry: "
-                  << std::setprecision(6) << std::scientific << max_HD2_plus_M << "\n\n";
+        // Every row annihilates constants: that much is right everywhere.
+        // Row entries are O(1/h^2) ~ 225 here, summed over N terms, so the
+        // roundoff scale is N * eps / h^2 ~ 8e-13.
+        sbplab_test::check_le(worst_m0, 1e-11,
+                              "every row of D2 annihilates constants",
+                              "row sums vanish for any second-derivative approximation");
 
-        if (max_sym_diff > 1e-12) {
-            std::cerr << "ERROR: M is not symmetric within tolerance.\n";
-            return 1;
-        }
+        // Interior rows are genuinely consistent.
+        sbplab_test::check_le(worst_interior, 1e-11,
+                              "interior rows 2..N-3 have moments (0, 0, 1)",
+                              "the interior wide stencil (u_{i+2}-2u_i+u_{i-2})/(4h^2) is a "
+                              "consistent second-derivative approximation");
 
-        if (q1 < -1e-10 || q2 < -1e-10 || q3 < -1e-10) {
-            std::cerr << "ERROR: M appears not to be positive semi-definite "
-                      << "(negative quadratic form detected).\n";
-            return 1;
-        }
-
-        if (max_HD2_plus_M > 1e-10) {
-            std::cerr << "ERROR: HD2 + D1^T H D1 is not close to zero; "
-                      << "incompatible D2 construction.\n";
-            return 1;
-        }
-
-        std::cout << "OK: HD2 + D1^T H D1 ≈ 0 and M is symmetric PSD; "
-                  << "D2 = -H^{-1} D1^T H D1 is a compatible SBP second derivative.\n\n";
+        // The closure rows are not, and the amounts are exact rationals.
+        moments(0, m0, m1, m2);
+        sbplab_test::check_near(m1, 2.0 / h, 1e-9 / h,
+                                "row 0 first moment equals 2/h, not 0",
+                                "dropping B S leaves a boundary flux term: this is the exact "
+                                "size of the O(1/h) inconsistency at x = 0");
+        moments(N - 1, m0, m1, m2);
+        sbplab_test::check_near(m1, -2.0 / h, 1e-9 / h,
+                                "row N-1 first moment equals -2/h, not 0",
+                                "mirror image of row 0 at x = 1");
+        moments(1, m0, m1, m2);
+        sbplab_test::check_near(m2, 0.75, 1e-11,
+                                "row 1 second moment equals 3/4, not 1",
+                                "the second closure row computes (3/4) u_xx: an O(1) "
+                                "inconsistency, so two rows per end are affected, not one");
     }
 
-    std::cout << "test_sbp1d_d2_boundary_stub: all checks passed.\n";
-    return 0;
+    // ------------------------------------------------------------------
+    // 4) Refinement: interior converges, the boundary node diverges, and the
+    //    whole-grid H-norm therefore diverges at the predicted rate -1/2.
+    // ------------------------------------------------------------------
+    {
+        std::cout << "\n4) Refinement study for u(x) = sin(2 pi x)\n";
+        const std::vector<int> Ns = {17, 33, 65, 129, 257, 513};
+
+        double prev_int = 0.0, prev_all = 0.0;
+        double order_int = 0.0, order_all = 0.0, h_e0 = 0.0;
+
+        for (std::size_t k = 0; k < Ns.size(); ++k) {
+            const int    N = Ns[k];
+            const double h = 1.0 / static_cast<double>(N - 1);
+            SbpOperator1D D = make_d2(N, h);
+
+            std::vector<double> u(N), Du(N);
+            for (int i = 0; i < N; ++i) u[i] = u_sine(i * h);
+            D.apply(u, Du);
+
+            double e_all = 0.0, e_int = 0.0;
+            for (int i = 0; i < N; ++i) {
+                const double e = Du[i] - u_sine_xx(i * h);
+                e_all += D.H[i] * e * e;
+                if (i >= 2 && i <= N - 3) e_int += D.H[i] * e * e;
+            }
+            e_all = std::sqrt(e_all);
+            e_int = std::sqrt(e_int);
+            h_e0  = h * (Du[0] - u_sine_xx(0.0));
+
+            std::cout << "   N = " << std::setw(4) << N
+                      << ", ||e||_H(interior) = " << std::scientific << std::setprecision(4) << e_int
+                      << ", ||e||_H(all) = " << e_all
+                      << ", h * e_0 = " << std::fixed << std::setprecision(5) << h_e0;
+            if (k > 0) {
+                order_int = std::log(prev_int / e_int) / std::log(2.0);
+                order_all = std::log(prev_all / e_all) / std::log(2.0);
+                std::cout << ", p_int = " << std::setprecision(3) << order_int
+                          << ", p_all = " << order_all;
+            }
+            std::cout << "\n";
+            prev_int = e_int;
+            prev_all = e_all;
+        }
+
+        std::cout << "\n";
+        sbplab_test::check_ge(order_int, 1.9,
+                              "interior-only convergence order",
+                              "the interior wide stencil is second-order accurate");
+
+        // Predicted: (D2 u)_0 = (2/h) u_x(0) + O(1), so h * e_0 -> 2 u_x(0) = 4 pi.
+        // The remainder is O(h); at N = 513 the observed value is 12.5656 against
+        // 4 pi = 12.5664, a gap of 8e-4, so a tolerance of 5e-3 is ~6x the
+        // observed remainder.
+        sbplab_test::check_near(h_e0, 2.0 * u_sine_x(0.0), 5e-3,
+                                "h * (boundary-row error) converges to 2 u_x(0)",
+                                "quantitative form of the missing B S term: the closure row "
+                                "adds (2/h) u_x(0) to u_xx(0)");
+
+        // Predicted: one node with error O(1/h) and weight sqrt(H_0) = sqrt(h/2)
+        // gives an H-norm contribution O(h^{-1/2}), i.e. order -1/2.
+        sbplab_test::check_near(order_all, -0.5, 0.05,
+                                "whole-grid H-norm 'convergence' order is -1/2",
+                                "the error DIVERGES under refinement, at exactly the rate the "
+                                "boundary inconsistency predicts; this is a verified defect, "
+                                "not a passing convergence test");
+    }
+
+    return sbplab_test::report("test_sbp1d_d2_boundary_stub");
 }

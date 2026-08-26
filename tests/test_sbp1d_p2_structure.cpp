@@ -1,20 +1,27 @@
+// CLASSIFICATION: correctness test.
+//
+// A pass means: the p = 2 ("2-4") diagonal-norm operator pair (D1, H) satisfies
+// the summation-by-parts identity H D1 + (H D1)^T = E to roundoff. This is the
+// discriminating structural test for the higher-order operator: the four
+// boundary closure rows are what make or break the identity, and an error in
+// any one of them shows up here at O(1).
+//
 #include "sbplab/sbp1d.hpp"
+#include "check.hpp"
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <vector>
-
-using sbplab::DerivativeKind;
-using sbplab::OperatorFamily;
-using sbplab::Sbp1DConfig;
-using sbplab::SbpOperator1D;
-using std::cout;
 
 int main()
 {
-    cout << "test_sbp1d_p2_structure: p=2 diagonal-norm SBP D1 on [0,1]\n\n";
+    using namespace sbplab;
+    using std::cout;
 
-    // Use a modest N so that we see both closure and interior behaviour.
+    cout << "test_sbp1d_p2_structure: p = 2 diagonal-norm SBP D1 on [0,1]\n\n";
+
+    // Large enough that the two closure blocks do not overlap.
     const int    N = 17;
     const double h = 1.0 / (N - 1);
 
@@ -23,76 +30,54 @@ int main()
     cfg.family = OperatorFamily::DiagonalFDClassical;
     cfg.degree = 2;
 
-    SbpOperator1D op = sbplab::makeSbp1D(cfg, N, h);
+    SbpOperator1D op = makeSbp1D(cfg, N, h);
 
-    cout << "Grid: N = " << N << ", h = " << h << "\n\n";
-
-    // Print H_i / h to confirm the diagonal norm visually.
-    cout << "H diagonal entries (H_i / h):\n";
+    cout << "Grid: N = " << N << ", h = " << h << "\n\nH diagonal entries (H_i / h):\n";
     for (int i = 0; i < N; ++i) {
-        double Hi_over_h = op.H[i] / h;
         cout << "  i = " << std::setw(2) << i
              << ", H[i] = " << std::scientific << std::setprecision(8) << op.H[i]
-             << ", H[i]/h = " << std::fixed << std::setprecision(6) << Hi_over_h
-             << "\n";
+             << ", H[i]/h = " << std::fixed << std::setprecision(6) << op.H[i] / h << "\n";
     }
     cout << "\n";
 
-    // ------------------------------------------------------------------
-    // Reconstruct Q = H D1 by applying D1 to basis vectors e_j.
-    //
-    // For each column j of D:
-    //   - set u = e_j,
-    //   - compute Du = D e_j,
-    //   - then Q_{ij} = H_i * D_{ij} = H_i * (Du_i).
-    // ------------------------------------------------------------------
+    // Reconstruct Q = H D1 column by column and form max |Q + Q^T - E|.
+    std::vector<double> u(N, 0.0), Du(N, 0.0);
     std::vector<std::vector<double>> Q(N, std::vector<double>(N, 0.0));
 
-    std::vector<double> u(N, 0.0);
-    std::vector<double> Du(N, 0.0);
-
     for (int j = 0; j < N; ++j) {
-        // Set u = e_j
         std::fill(u.begin(), u.end(), 0.0);
         u[j] = 1.0;
-
-        // Apply D1
         op.apply(u, Du);
-
-        // Fill column j of Q: Q_{ij} = H_i * D_{ij}
         for (int i = 0; i < N; ++i) {
             Q[i][j] = op.H[i] * Du[i];
         }
     }
 
-    // ------------------------------------------------------------------
-    // Form S = Q + Q^T - E and measure max |S_ij|.
-    // E = diag(-1, 0, ..., 0, 1).
-    // ------------------------------------------------------------------
     double max_S_abs = 0.0;
-
     for (int i = 0; i < N; ++i) {
         for (int j = 0; j < N; ++j) {
             double Eij = 0.0;
-            if (i == 0 && j == 0) {
-                Eij = -1.0;
-            } else if (i == N - 1 && j == N - 1) {
-                Eij = 1.0;
-            }
-
-            double Sij = Q[i][j] + Q[j][i] - Eij;
-            double a   = std::fabs(Sij);
-            if (a > max_S_abs) {
-                max_S_abs = a;
-            }
+            if (i == 0 && j == 0)              Eij = -1.0;
+            else if (i == N - 1 && j == N - 1) Eij =  1.0;
+            max_S_abs = std::max(max_S_abs, std::fabs(Q[i][j] + Q[j][i] - Eij));
         }
     }
 
     cout << "Max absolute entry of (Q + Q^T - E): "
          << std::scientific << std::setprecision(6) << max_S_abs << "\n\n";
 
-    cout << "If max_S_abs is near machine precision, the discrete SBP\n"
-            "identity H D1 + (H D1)^T ≈ E holds for this p=2 operator.\n";
+    // Tolerance: entries of Q = H_i D_ij are O(1) and are formed from the
+    // rational closure coefficients (17/48, 59/34, ...), none of which is exact
+    // in binary, so a few ulp of an O(1) quantity is the admissible deviation.
+    // Bound 16 * eps ~ 3.6e-15; the observed value is 2.2e-16. A wrong closure
+    // coefficient would show up at O(1).
+    const double eps = std::numeric_limits<double>::epsilon();
 
-    return 0;
+    cout << "Checks:\n";
+    sbplab_test::check_le(max_S_abs, 16.0 * eps,
+                          "SBP identity H D1 + (H D1)^T = E for the 2-4 operator",
+                          "exact algebraic identity; the rational closure coefficients are "
+                          "not binary-exact, so only a few eps of roundoff is admissible");
+
+    return sbplab_test::report("test_sbp1d_p2_structure");
 }
