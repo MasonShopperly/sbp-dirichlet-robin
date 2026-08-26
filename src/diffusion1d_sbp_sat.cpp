@@ -325,8 +325,8 @@ Diffusion1DRunResult run_diffusion1d_sbp_sat(const Diffusion1DConfig& cfg,
     //
     //   dt ~ C * h^2 / nu
     //
-    // where C is chosen conservatively. This is in line with standard
-    // explicit methods for parabolic problems.
+    // where C is chosen conservatively, as required for explicit time
+    // integration of a parabolic problem.
     const double nu = cfg.nu;
     const double C  = 0.4; // conservative diffusive Courant factor
 
