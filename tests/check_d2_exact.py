@@ -3,7 +3,7 @@
 CLASSIFICATION: correctness. Run: python3 -I tests/check_d2_exact.py
 Needs only the Python standard library and the C++ compiler the project already needs.
 
-For N = 4, 5, 9, 17 and h = 1/(N-1) this script
+For N = 4, 5, 9, 17, 33 and h = 1/(N-1) this script
 
   1. builds D1, H and D2 in exact rational arithmetic (fractions.Fraction),
   2. compiles tests/dump_d2.cpp against src/sbp1d.cpp, reads the operator the C++
@@ -12,7 +12,7 @@ For N = 4, 5, 9, 17 and h = 1/(N-1) this script
      exact LDL^T factorisation whose pivots are all >= 0 (so M is PSD, a proof for this N),
      and u^T H D2 u = -(D1 u)^T H (D1 u) <= 0 for 50 random rational u,
   4. checks CONSISTENCY exactly: D2 1 = 0, but D2 x = (2/h, 0, ..., 0, -2/h), and rows 1
-     and N-2 have second moment 3/4 instead of 1.
+     and N-2 have second moment 3/4 instead of 1; u = x(1-x) gives 2/h - 3 at both ends.
 
 Stability and consistency are separate results: the first set holds while the second fails.
 """
@@ -105,7 +105,7 @@ def main():
                     os.path.join(ROOT, "src", "sbp1d.cpp"), "-o", exe], check=True)
 
     rng = random.Random(20261218)
-    for N in (4, 5, 9, 17):
+    for N in (4, 5, 9, 17, 33):
         h, D1, H, M, D2 = operators(N)
         print(f"N = {N}, h = {h}")
 
@@ -152,6 +152,16 @@ def main():
             m2 = [dot(D2[i], [(xj - x[i]) ** 2 / 2 for xj in x]) for i in range(N)]
             check(m2[1] == m2[N - 2] == F(3, 4) and all(m == 1 for m in m2[2:N - 2]),
                   "second moment is 3/4 on rows 1, N-2 and 1 on rows 2..N-3")
+
+        # Regression case: u = x(1-x), u(0) = u(1) = 0,
+        # u'' = -2. Both endpoints give 2/h - 3 = 3, 5, 13, 29, 61 for N = 4, 5, 9, 17, 33.
+        expect = {4: 3, 5: 5, 9: 13, 17: 29, 33: 61}[N]
+        u = [xi * (1 - xi) for xi in x]
+        D2u, cD2u = matvec(D2, u), matvec(cD2, u)
+        check(D2u[0] == D2u[N - 1] == 2 / h - 3 == expect
+              and all(abs(c - expect) * h <= N * 16 * EPS for c in (cD2u[0], cD2u[N - 1])),
+              f"u = x(1-x): (D2 u) at both ends = 2/h - 3 = {expect} exactly; C++ gives "
+              f"{float(cD2u[0]):.15g}, {float(cD2u[N - 1]):.15g}; u'' = -2")
         print()
 
     print("check_d2_exact:", "PASS" if fails == 0 else f"FAIL ({fails})")
