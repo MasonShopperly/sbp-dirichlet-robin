@@ -3,7 +3,7 @@
 CLASSIFICATION: correctness. Run: python3 -I tests/check_d2_exact.py
 Needs only the Python standard library and the C++ compiler the project already needs.
 
-For N = 4, 5, 9, 17, 33 and h = 1/(N-1) this script
+For N = 4, 5, 7, 9, 17, 33, 50 and h = 1/(N-1) this script
 
   1. builds D1, H and D2 in exact rational arithmetic (fractions.Fraction),
   2. compiles tests/dump_d2.cpp against src/sbp1d.cpp, reads the operator the C++
@@ -87,13 +87,14 @@ def ldlt_pivots(M):
 def cxx_dump(exe, N):
     out = subprocess.run([exe, str(N)], capture_output=True, text=True, check=True).stdout
     H, D1, D2 = [F(0)] * N, [[F(0)] * N for _ in range(N)], [[F(0)] * N for _ in range(N)]
+    AX, AB = [F(0)] * N, [F(0)] * N
     for line in out.splitlines():
         t = line.split()
-        if t[0] == "H":
-            H[int(t[1])] = F(float.fromhex(t[2]))
+        if t[0] in ("H", "AX", "AB"):
+            {"H": H, "AX": AX, "AB": AB}[t[0]][int(t[1])] = F(float.fromhex(t[2]))
         else:
             (D1 if t[0] == "D1" else D2)[int(t[1])][int(t[2])] = F(float.fromhex(t[3]))
-    return H, D1, D2
+    return H, D1, D2, AX, AB
 
 
 def main():
@@ -105,12 +106,13 @@ def main():
                     os.path.join(ROOT, "src", "sbp1d.cpp"), "-o", exe], check=True)
 
     rng = random.Random(20261218)
-    for N in (4, 5, 9, 17, 33):
+    # 7 and 50: h is not a power of two, so the roundoff tolerances are exercised.
+    for N in (4, 5, 7, 9, 17, 33, 50):
         h, D1, H, M, D2 = operators(N)
         print(f"N = {N}, h = {h}")
 
         # --- the C++ operator against the exact one ---------------------------------
-        cH, cD1, cD2 = cxx_dump(exe, N)
+        cH, cD1, cD2, cAX, cAB = cxx_dump(exe, N)
         dH = max(abs(a - b) / b for a, b in zip(cH, H))
         dD1 = max(abs(cD1[i][j] - D1[i][j]) for i in range(N) for j in range(N)) * h
         dD2 = max(abs(cD2[i][j] - D2[i][j]) for i in range(N) for j in range(N)) * h * h
@@ -128,7 +130,9 @@ def main():
         check(all(M[i][j] == M[j][i] for i in range(N) for j in range(N)),
               "M = D1^T H D1 is symmetric exactly")
         piv = ldlt_pivots(M)
-        check(piv is not None and all(p >= 0 for p in piv),
+        # Exactly one zero pivot: the null space of M is the constants (D1 1 = 0) and
+        # nothing else, so no spurious odd-even mode is undamped.
+        check(piv is not None and all(p >= 0 for p in piv) and sum(p == 0 for p in piv) == 1,
               f"M is positive semi-definite: exact LDL^T pivots >= 0 ({sum(p == 0 for p in piv or [])} zero)")
         ok = True
         for _ in range(50):
@@ -145,9 +149,12 @@ def main():
         D2x = matvec(D2, x)
         check(D2x == [2 / h] + [F(0)] * (N - 2) + [-2 / h],
               f"D2 x = (2/h, 0, ..., 0, -2/h) exactly; (D2 x)_0 = {D2x[0]} = 2/h, should be 0")
-        cD2x = matvec(cD2, x)
-        check(abs(cD2x[0] - 2 / h) * h <= N * 16 * EPS,
-              f"C++ D2 applied to x gives (D2 x)_0 = {float(cD2x[0]):.15g}, 2/h = {float(2 / h):.15g}")
+        # The C++ apply() path, every row. Entries are O(1/h^2), inputs O(1), N terms, and the
+        # input x_i = i h is itself rounded: 64 N eps / h^2 bounds the roundoff.
+        tol = 64 * N * EPS / h ** 2
+        check(max(abs(c - e) for c, e in zip(cAX, D2x)) <= tol,
+              f"C++ apply(D2, x) equals the exact D2 x in every row; (D2 x)_0 = {float(cAX[0]):.15g}, "
+              f"2/h = {float(2 / h):.15g}")
         if N >= 5:
             m2 = [dot(D2[i], [(xj - x[i]) ** 2 / 2 for xj in x]) for i in range(N)]
             check(m2[1] == m2[N - 2] == F(3, 4) and all(m == 1 for m in m2[2:N - 2]),
@@ -155,13 +162,14 @@ def main():
 
         # Regression case: u = x(1-x), u(0) = u(1) = 0,
         # u'' = -2. Both endpoints give 2/h - 3 = 3, 5, 13, 29, 61 for N = 4, 5, 9, 17, 33.
-        expect = {4: 3, 5: 5, 9: 13, 17: 29, 33: 61}[N]
+        expect = 2 / h - 3
+        assert {4: 3, 5: 5, 9: 13, 17: 29, 33: 61}.get(N, expect) == expect
         u = [xi * (1 - xi) for xi in x]
-        D2u, cD2u = matvec(D2, u), matvec(cD2, u)
-        check(D2u[0] == D2u[N - 1] == 2 / h - 3 == expect
-              and all(abs(c - expect) * h <= N * 16 * EPS for c in (cD2u[0], cD2u[N - 1])),
-              f"u = x(1-x): (D2 u) at both ends = 2/h - 3 = {expect} exactly; C++ gives "
-              f"{float(cD2u[0]):.15g}, {float(cD2u[N - 1]):.15g}; u'' = -2")
+        D2u = matvec(D2, u)
+        check(D2u[0] == D2u[N - 1] == expect
+              and max(abs(c - e) for c, e in zip(cAB, D2u)) <= tol,
+              f"u = x(1-x): (D2 u) at both ends = 2/h - 3 = {expect} exactly; C++ apply gives "
+              f"{float(cAB[0]):.15g}, {float(cAB[N - 1]):.15g}; u'' = -2")
         print()
 
     print("check_d2_exact:", "PASS" if fails == 0 else f"FAIL ({fails})")

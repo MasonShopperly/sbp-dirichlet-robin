@@ -4,7 +4,9 @@
 // arithmetic without any decimal rounding in between.
 //
 // Usage: dump_d2 N        (h = 1/(N-1), the convention of the D2 tests)
-// Output lines: "H i v", "D1 i j v", "D2 i j v" (zero entries omitted).
+// Output lines: "H i v", "D1 i j v", "D2 i j v" (zero entries omitted), and
+// "AX i v" / "AB i v": SbpOperator1D::apply of D2 to x_i = i h and to x(1-x), so the
+// apply() path is exercised as well as the stored matrix.
 #include "sbplab/sbp1d.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -40,5 +42,12 @@ int main(int argc, char** argv)
     for (int i = 0; i < N; ++i)
         for (int j = 0; j < N; ++j)
             if (D2.D2_dense[i * N + j] != 0.0) std::printf("D2 %d %d %a\n", i, j, D2.D2_dense[i * N + j]);
+
+    std::vector<double> x(N), b(N), y(N);
+    for (int i = 0; i < N; ++i) { x[i] = i * h; b[i] = x[i] * (1.0 - x[i]); }
+    D2.apply(x, y);
+    for (int i = 0; i < N; ++i) std::printf("AX %d %a\n", i, y[i]);
+    D2.apply(b, y);
+    for (int i = 0; i < N; ++i) std::printf("AB %d %a\n", i, y[i]);
     return 0;
 }
