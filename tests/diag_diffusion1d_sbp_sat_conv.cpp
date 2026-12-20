@@ -36,9 +36,12 @@
 //      quantitatively. This is what caps the tau = nu/h result at first order
 //      instead of the second order a correct p = 1 scheme would give.
 //
-// Fixing this properly means implementing a narrow-stencil SBP second derivative
-// with its boundary operator S (Mattsson & Nordstrom 2004) and the matching
-// Dirichlet SAT. That is new numerics, not a cleanup, and it has not been done.
+// Both readings were tested. The missing boundary
+// term is the whole cause: the scheme converges to the Robin problem nu u_x(0) = tau u(0),
+// and 0.149 is that problem's distance from the Dirichlet one. Restoring the term with a
+// 1/h symmetric SAT gives order 2 on this wide operator; a narrow stencil is not needed.
+// That scheme is now the default (Diffusion1DConfig::Sat::Symmetric), asserted in
+// tests/test_diffusion1d_sbp_sat_dirichlet.cpp. This program pins Sat::Prototype.
 //
 #include "sbplab/diffusion1d_sbp_sat.hpp"
 #include "sbplab/sbp1d.hpp"
@@ -88,6 +91,7 @@ int main()
 
             Diffusion1DConfig cfg;
             cfg.nu     = nu;
+            cfg.sat    = Diffusion1DConfig::Sat::Prototype;
             cfg.degree = degree;
             cfg.tauL   = tau;
             cfg.tauR   = tau;

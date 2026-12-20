@@ -190,6 +190,42 @@ RhsFunc1D make_diffusion1d_sbp_sat_rhs(const Diffusion1DConfig& cfg,
     const bool   useL  = (tauL != 0.0);
     const bool   useR  = (tauR != 0.0);
 
+    if (cfg.sat == Diffusion1DConfig::Sat::Symmetric) {
+        // u_t = nu H^{-1} [ -M u + E D1 u - (d_0 + tau e_0)(u_0 - gL) + (d_N - tau e_N)(u_N - gR) ],
+        // with H D2 = -M. For the p = 1 D1, d_0 = (-1, 1)/h on nodes 0, 1 and d_N = (-1, 1)/h on
+        // nodes N-2, N-1. The energy estimate (homogeneous data):
+        //   dE/dt = nu [ -||D1 u||_H^2 - 2 u_0 w_0 - tau u_0^2 + 2 u_N w_N - tau u_N^2 ],
+        // w = D1 u, and ||D1 u||_H^2 >= (h/2)(w_0^2 + w_N^2), so dE/dt <= 0 when tau >= 2/h.
+        if (N < 3) {
+            throw std::runtime_error(
+                "make_diffusion1d_sbp_sat_rhs: the symmetric SAT needs N >= 3.");
+        }
+        const double h   = D2.h;
+        const double tau = 2.4 / h;
+        const std::size_t n = static_cast<std::size_t>(N);
+        return [D2, prob, nu, h, tau, n](const State1D& u, double t, State1D& dudt) {
+            if (u.size() != n) {
+                throw std::runtime_error(
+                    "diffusion1d_sbp_sat RHS: size mismatch between u and N.");
+            }
+            State1D D2u;
+            D2.apply(u, D2u);
+            dudt.assign(n, 0.0);
+            for (std::size_t i = 0; i < n; ++i) dudt[i] = nu * D2u[i];
+
+            const double bL = u[0] - (prob.gL ? prob.gL(t) : 0.0);
+            const double bR = u[n - 1] - (prob.gR ? prob.gR(t) : 0.0);
+            const double w0 = (u[1] - u[0]) / h;          // (D1 u)_0
+            const double wN = (u[n - 1] - u[n - 2]) / h;  // (D1 u)_{N-1}
+
+            // H^{-1} times [E D1 u - (d_0 + tau e_0) bL + (d_N - tau e_N) bR], row by row.
+            dudt[0]     += nu / D2.H[0]     * (-w0 + bL / h - tau * bL);
+            dudt[1]     += nu / D2.H[1]     * (-bL / h);
+            dudt[n - 2] += nu / D2.H[n - 2] * (-bR / h);
+            dudt[n - 1] += nu / D2.H[n - 1] * (wN + bR / h - tau * bR);
+        };
+    }
+
     // Capture by value: cfg scalars, D2 by reference semantics via shared
     // pointer-like object. Here we assume SbpOperator1D is cheap to copy;
     // if not, this can be updated later to use a shared_ptr-style handle.

@@ -111,6 +111,7 @@ int main()
         for (double tf : times) {
             Diffusion1DConfig cfg;
             cfg.nu     = nu;
+            cfg.sat    = Diffusion1DConfig::Sat::Prototype;
             cfg.degree = degree;
             cfg.tauL   = tc.tauL;
             cfg.tauR   = tc.tauR;

@@ -13,9 +13,21 @@ struct Diffusion1DConfig {
     double nu    = 0.1;  // diffusion coefficient
     int    degree = 1;   // SBP degree for D2 (1 or 2 once implemented)
 
-    // SAT penalty parameters at left/right boundaries.
-    // For now these are placeholders; the exact energy-stable choices
-    // will follow from the energy analysis.
+    // How the Dirichlet data are imposed.
+    //
+    //   Symmetric (default): the boundary term H^{-1} E D1 is added to D2 = -H^{-1} D1^T H D1,
+    //     so the operator is D1 D1, with the symmetric (adjoint-consistent) SAT
+    //       nu H^{-1} (-d_0 - tau e_0)(u_0 - gL) + nu H^{-1} (d_N - tau e_N)(u_N - gR),
+    //     d_0, d_N the boundary rows of D1 and tau = 2.4/h. Energy stability needs
+    //     tau >= 2/h at p = 1. Second order. tauL and tauR are not used.
+    //   Prototype: the historical scheme, D2 alone plus the penalties tauL, tauR. Without the
+    //     boundary term it converges to a Robin problem, not the Dirichlet one: the error
+    //     stalls at 0.149 with tau = nu and falls at order 1 with tau = nu/h. Kept so the
+    //     record of that failure stays runnable.
+    enum class Sat { Symmetric, Prototype };
+    Sat sat = Sat::Symmetric;
+
+    // Prototype SAT penalties at the left and right boundaries.
     double tauL  = 0.0;
     double tauR  = 0.0;
 };
