@@ -48,10 +48,9 @@ def main():
     ink, dim, grid = "#191919", "#666666", "#e7e7e7"
     # one colour per curve; every curve is also labelled directly
     series = [
-        ("C2", "e", "#257de0", "o", "boundary term restored, symmetric SAT, σ = 2.4"),
-        ("C0", "e", "#f47230", "s", "no boundary term, penalty σ = h"),
-        ("C0", "robin", "#00b894", "D", "the same run, measured against the Robin problem"),
-        ("C1", "e", "#f2a600", "^", "no boundary term, penalty σ = 1"),
+        ("C2", "e", "#257de0", "o", "corrected scheme, against the fixed-end solution (Dirichlet)"),
+        ("C0", "e", "#f47230", "s", "scheme as built, against the fixed-end solution"),
+        ("C0", "robin", "#00b894", "D", "scheme as built, against the convective-end solution (Robin, Biot number 1)"),
     ]
     plt.rcParams.update({"font.size": 10, "font.family": "DejaVu Sans"})
     fig, ax = plt.subplots(figsize=(8.6, 5.2), dpi=200)
@@ -59,18 +58,21 @@ def main():
         N, e = data[cell]["N"], data[cell][key]
         ax.plot(N, e, color=col, lw=2, marker=mk, ms=5.5, mec="white", mew=1.2, label=name, zorder=3)
         p = order(N, e)
-        tag = {"#257de0": "restored, ", "#00b894": "against Robin, "}.get(col, "")
-        txt = "stalls at 0.149" if abs(p) < 0.2 else f"{tag}order {p:.2f}"
+        txt = {"#257de0": f"corrected: order {p:.2f}", "#00b894": f"as built, convective ends: order {p:.2f}",
+               "#f47230": "as built: stays at 0.149"}[col]
         dy = {"#257de0": -7, "#00b894": 7}.get(col, 0)          # the two order-2 lines end 3 % apart
         ax.annotate(txt, (N[-1], e[-1]), xytext=(8, dy), textcoords="offset points", va="center", color=ink,
                     fontsize=9.5)
+    ax.annotate("0.149 is the distance between the fixed-end and convective-end exact solutions", (17, data["C0"]["e"][0]),
+                xytext=(0, 9), textcoords="offset points", color=dim, fontsize=8.5, va="bottom")
     ax.axhline(amp, color=dim, lw=1, ls=(0, (2, 3)), zorder=1)
-    ax.annotate("size of the exact solution at t = 1", (17, amp), xytext=(0, 4), textcoords="offset points",
+    ax.annotate("size of the fixed-end solution at t = 1", (17, amp), xytext=(0, 4), textcoords="offset points",
                 color=dim, fontsize=8.5, va="bottom")
     ax.set_xscale("log", base=2)
     ax.set_yscale("log")
     ax.set_xticks([17, 33, 65, 129, 257, 513], ["17", "33", "65", "129", "257", "513"])
-    ax.set_xlim(14, 2600)
+    ax.set_xlim(14, 3400)
+    ax.set_ylim(1e-6, 0.4)
     ax.set_xlabel("grid points N", color=dim)
     ax.set_ylabel("error at t = 1, H-norm", color=dim)
     ax.grid(True, which="major", color=grid, lw=0.6)
@@ -80,11 +82,11 @@ def main():
     for s in ("left", "bottom"):
         ax.spines[s].set_color("#c2c2c2")
     ax.tick_params(colors=dim)
-    fig.suptitle("Without its boundary term, the scheme converges, but to a Robin problem", x=0.06, ha="left",
+    fig.suptitle("A stable scheme converged, but to a rod with convective ends", x=0.06, ha="left",
                  fontsize=12.5, fontweight="bold", color=ink)
-    ax.set_title("uₜ = 0.1 uₓₓ on [0, 1], u = 0 at both ends, second-order SBP operator, exact in time, penalty σ = τh/ν",
+    ax.set_title("Heat equation uₜ = 0.1 uₓₓ on [0, 1], ends held at 0, initial temperature sin 2πx. Error at t = 1, log scales.",
                  loc="left", fontsize=9.5, color=dim, pad=10)
-    ax.legend(loc="lower left", frameon=False, fontsize=9, labelcolor=ink)
+    ax.legend(loc="upper right", bbox_to_anchor=(1.0, 0.74), frameon=False, fontsize=9, labelcolor=ink)
     fig.tight_layout()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT, facecolor="white", metadata={"Software": None})
