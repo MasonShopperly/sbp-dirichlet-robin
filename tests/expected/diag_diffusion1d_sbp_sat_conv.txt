@@ -3,21 +3,21 @@ PDE: u_t = nu u_xx on [0,1], homogeneous Dirichlet BCs
 Exact: u(x,t) = exp(-nu (2 pi)^2 t) sin(2 pi x)
 
 ------------------------------------------------------------
-prototype, no boundary term, tau = nu
+prototype, no boundary term, sigma = h (tau = nu)
   N =   17, h = 6.250e-02, ||e||_H = 1.510052e-01
   N =   33, h = 3.125e-02, ||e||_H = 1.492624e-01, observed order = 0.017
   N =   65, h = 1.562e-02, ||e||_H = 1.488326e-01, observed order = 0.004
   N =  129, h = 7.812e-03, ||e||_H = 1.487255e-01, observed order = 0.001
 
 ------------------------------------------------------------
-prototype, no boundary term, tau = nu / h
+prototype, no boundary term, sigma = 1 (tau = nu / h)
   N =   17, h = 6.250e-02, ||e||_H = 2.031927e-02
   N =   33, h = 3.125e-02, ||e||_H = 8.560147e-03, observed order = 1.247
   N =   65, h = 1.562e-02, ||e||_H = 3.870804e-03, observed order = 1.145
   N =  129, h = 7.812e-03, ||e||_H = 1.832761e-03, observed order = 1.079
 
 ------------------------------------------------------------
-default: boundary term and symmetric SAT, tau = 2.4 / h
+default: boundary term and symmetric SAT, sigma = 2.4
   N =   17, h = 6.250e-02, ||e||_H = 3.554459e-03
   N =   33, h = 3.125e-02, ||e||_H = 7.385825e-04, observed order = 2.267
   N =   65, h = 1.562e-02, ||e||_H = 1.756420e-04, observed order = 2.072

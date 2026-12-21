@@ -48,10 +48,10 @@ def main():
     ink, dim, grid = "#191919", "#666666", "#e7e7e7"
     # one colour per curve; every curve is also labelled directly
     series = [
-        ("C2", "e", "#257de0", "o", "boundary term restored, symmetric SAT"),
-        ("C0", "e", "#f47230", "s", "no boundary term, penalty τ = ν"),
+        ("C2", "e", "#257de0", "o", "boundary term restored, symmetric SAT, σ = 2.4"),
+        ("C0", "e", "#f47230", "s", "no boundary term, penalty σ = h"),
         ("C0", "robin", "#00b894", "D", "the same run, measured against the Robin problem"),
-        ("C1", "e", "#f2a600", "^", "no boundary term, penalty τ = ν/h"),
+        ("C1", "e", "#f2a600", "^", "no boundary term, penalty σ = 1"),
     ]
     plt.rcParams.update({"font.size": 10, "font.family": "DejaVu Sans"})
     fig, ax = plt.subplots(figsize=(8.6, 5.2), dpi=200)
@@ -82,7 +82,7 @@ def main():
     ax.tick_params(colors=dim)
     fig.suptitle("Without its boundary term, the scheme converges, but to a Robin problem", x=0.06, ha="left",
                  fontsize=12.5, fontweight="bold", color=ink)
-    ax.set_title("uₜ = 0.1 uₓₓ on [0, 1], u = 0 at both ends, second-order SBP operator, exact in time",
+    ax.set_title("uₜ = 0.1 uₓₓ on [0, 1], u = 0 at both ends, second-order SBP operator, exact in time, penalty σ = τh/ν",
                  loc="left", fontsize=9.5, color=dim, pad=10)
     ax.legend(loc="lower left", frameon=False, fontsize=9, labelcolor=ink)
     fig.tight_layout()

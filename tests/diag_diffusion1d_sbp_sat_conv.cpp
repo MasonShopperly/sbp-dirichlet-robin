@@ -63,12 +63,14 @@ int main()
 
     Diffusion1DExact exact = make_diffusion1d_sine_exact(nu);
 
-    // The prototype at two penalty scalings, then the default with the boundary term restored.
+    // The prototype at two penalty scalings, then the default with the boundary term restored. sigma is the
+    // penalty made dimensionless: the SAT at x = 0 is -(nu sigma / h) H^{-1} e_0 (u_0 - g), so the prototype's
+    // tau is nu sigma / h.
     struct Scaling { const char* label; bool scale_with_h; Diffusion1DConfig::Sat sat; };
     const Scaling scalings[] = {
-        {"prototype, no boundary term, tau = nu", false, Diffusion1DConfig::Sat::Prototype},
-        {"prototype, no boundary term, tau = nu / h", true, Diffusion1DConfig::Sat::Prototype},
-        {"default: boundary term and symmetric SAT, tau = 2.4 / h", false, Diffusion1DConfig::Sat::Symmetric},
+        {"prototype, no boundary term, sigma = h (tau = nu)", false, Diffusion1DConfig::Sat::Prototype},
+        {"prototype, no boundary term, sigma = 1 (tau = nu / h)", true, Diffusion1DConfig::Sat::Prototype},
+        {"default: boundary term and symmetric SAT, sigma = 2.4", false, Diffusion1DConfig::Sat::Symmetric},
     };
 
     for (const auto& s : scalings) {

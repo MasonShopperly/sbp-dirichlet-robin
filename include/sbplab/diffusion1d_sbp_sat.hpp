@@ -15,6 +15,10 @@ struct Diffusion1DConfig {
 
     // How the Dirichlet data are imposed (tests/study_dirichlet_diffusion.py).
     //
+    // Dimensionless penalty sigma: each SAT at x = 0 is -(nu sigma / h) H^{-1} e_0 (u_0 - g). The prototype's
+    // tauL = nu is sigma = h and nu/h is sigma = 1; the symmetric SAT's tau = 2.4/h is already scaled by nu,
+    // so sigma = 2.4 there.
+    //
     //   Symmetric (default): the boundary term H^{-1} E D1 is added to D2 = -H^{-1} D1^T H D1,
     //     so the operator is D1 D1, with the symmetric (adjoint-consistent) SAT
     //       nu H^{-1} (-d_0 - tau e_0)(u_0 - gL) + nu H^{-1} (d_N - tau e_N)(u_N - gR),
