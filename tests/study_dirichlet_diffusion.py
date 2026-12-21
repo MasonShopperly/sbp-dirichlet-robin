@@ -154,3 +154,32 @@ print(f"  B: a 1/h penalty without the term (C1) gives {r(e1):.2f}")
 print(f"  C: with the term, wide symmetric (C2) {r(e2):.2f}, wide penalty-only (C3) {r(e3):.2f}, narrow (C4) {r(e4):.2f}")
 print(f"  functional J = int x u: C2 {rates(out['C2'][1])[-1]:.2f}, C3 {rates(out['C3'][1])[-1]:.2f}, C4 {rates(out['C4'][1])[-1]:.2f}")
 print(f"  stability: largest Re eig over all cells and N = {max(max(v[3]) for v in out.values()):+.3e}")
+
+# ---- follow-up (2026-12-21), written before its run ----------------------------------------------------------------
+# Question: is the term alone enough, or does the
+# fix also need the 1/h penalty? Main's default (C2) changed both. Cells, same problem:
+#   C5  wide with the term, penalty only, the prototype's penalty (tau = nu, so 1 in A's units, as in C0)
+#   C6  wide with the term, symmetric SAT, the same penalty
+# The energy bound needs tau >= 1/(2h) for C5 and 2/h for C6 (in A's units), so a fixed penalty fails it as h -> 0.
+# Prediction: both cells gain a positive eigenvalue on the finer grids (energy grows), so the term alone does not give
+# second order; the 1/h penalty is part of the fix. If instead both stay stable and converge at 2, the term alone is
+# the fix.
+print("\nfollow-up: the term restored with the prototype's penalty (tau = nu)")
+fu = {}
+for name in ["C5", "C6"]:
+    es, eig = [], []
+    for N in NS:
+        h, Hd, D1, E, M = ops(N)
+        e0v, eNv = np.eye(N)[0], np.eye(N)[-1]
+        A = -M + E @ D1 - 1.0 * (np.outer(e0v, e0v) + np.outer(eNv, eNv))
+        if name == "C6":
+            A += -np.outer(D1[0], e0v) + np.outer(D1[-1], eNv)
+        L = NU * A / Hd[:, None]
+        x = np.linspace(0, 1, N)
+        u = expm(L * T) @ np.sin(K * x)
+        es.append(hn(u - exact(x), Hd))
+        eig.append(float(np.max(np.linalg.eigvals(L).real)))
+    fu[name] = (es, eig)
+    print(f"  {name}: ||e||_H " + " ".join(f"{e:.3e}" for e in es))
+    print(f"      max Re eig " + " ".join(f"{v:+.2e}" for v in eig))
+    print(f"      rates " + " ".join(f"{r:.2f}" for r in rates(es)))
