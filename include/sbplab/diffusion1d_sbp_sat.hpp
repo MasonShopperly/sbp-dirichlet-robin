@@ -20,7 +20,7 @@ struct Diffusion1DConfig {
     // so sigma = 2.4 there.
     //
     //   Symmetric (default): the boundary term H^{-1} E D1 is added to D2 = -H^{-1} D1^T H D1,
-    //     so the operator is D1 D1, with the symmetric (adjoint-consistent) SAT
+    //     so the operator is D1 D1, with the symmetric SAT
     //       nu H^{-1} (-d_0 - tau e_0)(u_0 - gL) + nu H^{-1} (d_N - tau e_N)(u_N - gR),
     //     d_0, d_N the boundary rows of D1 and tau = 2.4/h. Energy stability needs
     //     tau >= 2/h at p = 1. Second order. tauL and tauR are not used.

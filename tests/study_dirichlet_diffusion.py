@@ -19,7 +19,7 @@ Readings of the stall (error 0.149 for every N with tau = nu; order 1.08 with ta
      (the same review, citing Mattsson and Nordstrom 2004), so only a narrow stencil reaches 2. Predicts: wide with
      the term and a stable SAT gives about 1; narrow gives 2.
 Cells: C0 wide no term tau = nu; C1 wide no term tau = nu/h; C2 wide with term, symmetric SAT; C3 wide with term,
-penalty only; C4 narrow (Mattsson 2012, p = 1) with its symmetric SAT.
+penalty only; C4 narrow (the second-order operator of Mattsson and Nordstrom) with its symmetric SAT.
 """
 import warnings
 
@@ -60,7 +60,7 @@ def cell(name, N):
     elif name in ("C2", "C3"):                                 # -M + E D1 = H D1 D1
         tau = 1.2 * 2 / h                                      # (h/2) w^2 + 2 u0 w + tau u0^2 >= 0 needs tau >= 2/h
         A = -M + E @ D1 - tau * (np.outer(e0, e0) + np.outer(eN, eN))
-        if name == "C2":                                       # symmetric (adjoint-consistent) SAT
+        if name == "C2":                                       # symmetric SAT: a D1-row term besides the penalty
             A += -np.outer(d0, e0) + np.outer(dN, eN)
     elif name == "C4":                                         # narrow: every row (1, -2, 1)/h^2, row 0 = row 1
         D2 = np.zeros((N, N))
