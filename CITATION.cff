@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software or its result, please cite it as below."
+title: "A missing boundary term turns Dirichlet into Robin: an SBP-SAT diffusion study"
+type: software
+authors:
+  - family-names: Shopperly
+    given-names: Mason
+license: MIT
+keywords:
+  - summation-by-parts
+  - simultaneous approximation terms
+  - finite differences
+  - heat equation
+  - boundary conditions
