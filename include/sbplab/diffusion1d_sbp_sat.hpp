@@ -13,7 +13,7 @@ struct Diffusion1DConfig {
     double nu    = 0.1;  // diffusion coefficient
     int    degree = 1;   // SBP degree for D2 (1 or 2 once implemented)
 
-    // How the Dirichlet data are imposed.
+    // How the Dirichlet data are imposed (tests/study_dirichlet_diffusion.py).
     //
     //   Symmetric (default): the boundary term H^{-1} E D1 is added to D2 = -H^{-1} D1^T H D1,
     //     so the operator is D1 D1, with the symmetric (adjoint-consistent) SAT

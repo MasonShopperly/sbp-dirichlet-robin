@@ -5,7 +5,7 @@
 // ends, u(x, 0) = sin 2 pi x, and its discrete energy does not grow.
 //
 // Reference: tests/study_dirichlet_diffusion.py, cell C2, advances the same semi-discrete
-// system exactly in time (expm). Its log gives
+// system exactly in time (expm). Its recorded output gives
 // ||e||_H = 4.3413e-05 at N = 129 and order 2.00. Here RK4 with dt = 0.4 h^2/nu adds a time
 // error of order dt^4, far below that, so the two must agree to a few parts in a thousand.
 //

@@ -19,8 +19,10 @@ Readings of the stall (error 0.149 for every N with tau = nu; order 1.08 with ta
      (the same review, citing Mattsson and Nordstrom 2004), so only a narrow stencil reaches 2. Predicts: wide with
      the term and a stable SAT gives about 1; narrow gives 2.
 Cells: C0 wide no term tau = nu; C1 wide no term tau = nu/h; C2 wide with term, symmetric SAT; C3 wide with term,
-penalty only; C4 narrow (Mattsson 2012 p = 1) with its symmetric SAT.
+penalty only; C4 narrow (Mattsson 2012, p = 1) with its symmetric SAT.
 """
+import warnings
+
 import numpy as np
 from scipy.interpolate import BarycentricInterpolator
 from scipy.linalg import expm
@@ -156,8 +158,8 @@ print(f"  functional J = int x u: C2 {rates(out['C2'][1])[-1]:.2f}, C3 {rates(ou
 print(f"  stability: largest Re eig over all cells and N = {max(max(v[3]) for v in out.values()):+.3e}")
 
 # ---- follow-up (2026-12-21), written before its run ----------------------------------------------------------------
-# Question: is the term alone enough, or does the
-# fix also need the 1/h penalty? Main's default (C2) changed both. Cells, same problem:
+# Question: is restoring the term enough, or does the fix also need the 1/h penalty? The C++ default (C2) changed
+# both. Cells, same problem:
 #   C5  wide with the term, penalty only, the prototype's penalty (tau = nu, so 1 in A's units, as in C0)
 #   C6  wide with the term, symmetric SAT, the same penalty
 # The energy bound needs tau >= 1/(2h) for C5 and 2/h for C6 (in A's units), so a fixed penalty fails it as h -> 0.
@@ -176,7 +178,9 @@ for name in ["C5", "C6"]:
             A += -np.outer(D1[0], e0v) + np.outer(D1[-1], eNv)
         L = NU * A / Hd[:, None]
         x = np.linspace(0, 1, N)
-        u = expm(L * T) @ np.sin(K * x)
+        with np.errstate(all="ignore"), warnings.catch_warnings():     # C6 overflows: that is its result
+            warnings.simplefilter("ignore")
+            u = expm(L * T) @ np.sin(K * x)
         es.append(hn(u - exact(x), Hd))
         eig.append(float(np.max(np.linalg.eigvals(L).real)))
     fu[name] = (es, eig)

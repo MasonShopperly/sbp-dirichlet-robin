@@ -1,8 +1,9 @@
 // CLASSIFICATION: DIAGNOSTIC. Not registered with CTest, deliberately.
 //
 // This program measures the grid convergence of the SBP-SAT Dirichlet diffusion
-// prototype. It does not converge, so there is no honest pass criterion and it
-// is not a test. It was previously registered as test_diffusion1d_sbp_sat_conv
+// prototype beside the default scheme. The prototype does not converge, so there is
+// no honest pass criterion and it is not a test (the default's order is asserted by
+// tests/test_diffusion1d_sbp_sat_dirichlet.cpp). It was previously registered as test_diffusion1d_sbp_sat_conv
 // and reported "Passed" while printing an observed convergence order of 0.001.
 //
 // Renaming it is the point: a green suite that passes broken physics is worse
@@ -19,29 +20,26 @@
 //                               t = 1 is only 0.019. The error is 8x the signal
 //                               and does not shrink.
 //
-// Two independent defects produce this, both traceable to the prototype being a
-// documented-incomplete baseline rather than a finished scheme:
+// The cause, tested in tests/study_dirichlet_diffusion.py (each semi-discrete system advanced
+// exactly in time, so no time error enters a rate):
 //
-//   1. The SAT penalty does not scale with h. For a Dirichlet SBP-SAT diffusion
-//      scheme the penalty must grow as the grid refines; a fixed tau = nu
-//      enforces u(0) = u(1) = 0 ever more weakly as h -> 0. The surviving
-//      solution is a Neumann-like mode with u(0) = 0.96 max|u|, i.e. the
-//      boundary condition is effectively not imposed. Re-running this sweep with
-//      tau = nu/h does converge, at order 1.08 to 1.25.
+//   The prototype's D2 = -H^{-1} D1^T H D1 omits the boundary term H^{-1} E D1 of an SBP second
+//   derivative (row 0 has a first moment of 2/h instead of 0; tests/test_sbp1d_d2_boundary_stub.cpp
+//   asserts that defect). Without it the discrete energy has no boundary flux, which is the
+//   natural condition of a Neumann problem, and the penalty tau (u_0 - g) turns that into the
+//   Robin condition nu u_x(0) = tau u(0). The scheme converges to the Robin problem: 0.149 is
+//   that problem's distance from the Dirichlet one, and the error against the Robin solution
+//   falls at order 2.00.
 //
-//   2. The operator itself is inconsistent at the closure rows. D2 =
-//      -H^{-1} D1^T H D1 omits the boundary term B S, leaving row 0 with a
-//      first moment of 2/h instead of 0; see the header of
-//      tests/test_sbp1d_d2_boundary_stub.cpp, which asserts that defect
-//      quantitatively. This is what caps the tau = nu/h result at first order
-//      instead of the second order a correct p = 1 scheme would give.
+//   Scaling the penalty, tau = nu/h, makes the Robin coefficient 1/h, so the Dirichlet error
+//   falls only like h (order 1.08 here, 1.02 on finer grids). It is not a fix.
 //
-// Both readings were tested. The missing boundary
-// term is the whole cause: the scheme converges to the Robin problem nu u_x(0) = tau u(0),
-// and 0.149 is that problem's distance from the Dirichlet one. Restoring the term with a
-// 1/h symmetric SAT gives order 2 on this wide operator; a narrow stencil is not needed.
-// That scheme is now the default (Diffusion1DConfig::Sat::Symmetric), asserted in
-// tests/test_diffusion1d_sbp_sat_dirichlet.cpp. This program pins Sat::Prototype.
+//   Restoring the term gives order 2: with the symmetric SAT and tau = 2.4/h (the default,
+//   Diffusion1DConfig::Sat::Symmetric, asserted in tests/test_diffusion1d_sbp_sat_dirichlet.cpp),
+//   and also with the prototype's own penalty-only SAT at tau = nu. A narrow stencil is not
+//   needed at p = 1.
+//
+// This program prints the three cases side by side; it always exits 0.
 //
 #include "sbplab/diffusion1d_sbp_sat.hpp"
 #include "sbplab/sbp1d.hpp"
@@ -59,17 +57,18 @@ int main()
     const double t_final = 1.0;
     const int    degree  = 1;
 
-    std::cout << "diag_diffusion1d_sbp_sat_conv: DIAGNOSTIC, not a test\n";
+    std::cout << "diag_diffusion1d_sbp_sat_conv: Dirichlet diffusion, three boundary treatments\n";
     std::cout << "PDE: u_t = nu u_xx on [0,1], homogeneous Dirichlet BCs\n";
     std::cout << "Exact: u(x,t) = exp(-nu (2 pi)^2 t) sin(2 pi x)\n\n";
 
     Diffusion1DExact exact = make_diffusion1d_sine_exact(nu);
 
-    // Two penalty scalings, to show that the first defect is the tau scaling.
-    struct Scaling { const char* label; bool scale_with_h; };
+    // The prototype at two penalty scalings, then the default with the boundary term restored.
+    struct Scaling { const char* label; bool scale_with_h; Diffusion1DConfig::Sat sat; };
     const Scaling scalings[] = {
-        {"tau_L = tau_R = nu     (as configured in the prototype)", false},
-        {"tau_L = tau_R = nu / h (penalty scaled with the grid)",   true},
+        {"prototype, no boundary term, tau = nu", false, Diffusion1DConfig::Sat::Prototype},
+        {"prototype, no boundary term, tau = nu / h", true, Diffusion1DConfig::Sat::Prototype},
+        {"default: boundary term and symmetric SAT, tau = 2.4 / h", false, Diffusion1DConfig::Sat::Symmetric},
     };
 
     for (const auto& s : scalings) {
@@ -91,7 +90,7 @@ int main()
 
             Diffusion1DConfig cfg;
             cfg.nu     = nu;
-            cfg.sat    = Diffusion1DConfig::Sat::Prototype;
+            cfg.sat    = s.sat;
             cfg.degree = degree;
             cfg.tauL   = tau;
             cfg.tauR   = tau;
@@ -107,7 +106,6 @@ int main()
 
             std::cout << "  N = " << std::setw(4) << N
                       << ", h = " << std::scientific << std::setprecision(3) << h
-                      << ", tau = " << std::setprecision(3) << tau
                       << ", ||e||_H = " << std::setprecision(6) << err;
             if (prev_err > 0.0) {
                 std::cout << ", observed order = " << std::fixed << std::setprecision(3)
